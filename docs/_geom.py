@@ -38,6 +38,14 @@ def _mainloop(self, *a, **k):
     if "--shot-after" in argv:
         at = int(float(argv[argv.index("--shot-after") + 1]) * 1000) - 400
     self.after(at, dump)
+
+    def park_pointer():                       # 滑鼠移到右下角，免得停在標題上跳出提示框擋到截圖
+        try:
+            self.event_generate("<Motion>", warp=True, x=self.winfo_width() - 2, y=self.winfo_height() - 2)
+        except Exception:
+            pass
+    self.after(200, park_pointer)
+    self.after(at - 300, park_pointer)
     return _orig(self, *a, **k)
 
 

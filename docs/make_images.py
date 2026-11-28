@@ -9,7 +9,6 @@
 import os
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -85,8 +84,12 @@ def main():
     names = sys.argv[2:] or list(SCEN)
     os.makedirs(RAW, exist_ok=True)
     if mode in ("raw", "all"):
-        with ThreadPoolExecutor(4) as ex:
-            list(ex.map(lambda n: run_raw(n, RAW), names))
+        # 一次一個：4 個 xvfb 同時跑時 GUI 來不及畫完（左側卡片標題空白），截圖會缺字
+        for n in names:
+            run_raw(n, RAW)
+    if mode == "all":
+        for fn in OUTS:
+            fn()
 
 
 
