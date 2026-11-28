@@ -326,7 +326,7 @@ REM 或：run.bat --real
 py -3 -m unittest discover -s tests
 ```
 
-目前 60 項，涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
+目前 64 項（含 `test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
 
 ## 打包成 exe（Windows）
 
@@ -357,6 +357,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── __main__.py                    python -m scope_wave_saver → gui
 │   ├── gui.py                         主視窗、工具列、①–⑩、指令列
 │   ├── foldui.py                      子視窗收合／拖移／分隔條／ui_layout.json
+│   ├── tkfit.py                       文字不被截斷：FitTree 自動欄寬＋水平捲軸、說明 Label 跟框寬換行、圖表留邊
 │   ├── capture.py                     連續擷取與 ARB＋擷取流程、存檔、summary.csv
 │   ├── lecroy.py                      LeCroy VISA 與示範 SimScope
 │   ├── link.py                        每台儀器一把鎖、心跳、USB 自動重連
@@ -408,6 +409,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 
 ## 待辦事項
 
+- [x] **文字顯示檢查（2026-11-28）**：1920×1080 示範模式逐一展開每張卡片稽核。修正：所有結果表（規格判比、時序、突波／雜訊、P 量測、NVMe、左側規格表）欄寬依內容自動調、不再把字切掉，表比框寬時用水平捲軸；寫死 `wraplength` 的說明改跟框寬換行（原本 780／900 px，框較窄就被切）；實圖標題列先排按鈕，原本「⤢ 放大」被擠成一半、「📷 存這張」與 SCREEN_DUMP 時間被擠出畫面；時序／合一張／突波／ARB 圖表的 x 軸標籤在畫布變矮時不再被切。實機 Windows（微軟正黑體）字寬與 Linux（Noto Sans CJK）略不同，要在實機看一次。
 - [ ] **`--real` 實機驗證**（儀器尚未接上）。示範模式已跑過連線 → 背景設定 → arm → ARB → 觸發 → 讀／存 → 時序 → 斷線重連；實機 USB VISA 流程尚未測過。
 - [ ] **工具列三個保留按鈕尚未接功能**：「⟳ 實圖即時更新」、「結果資料夾」、「匯出 CSV／報告」（`gui.py` 把後兩者的處理函式設成空函式；右欄 R1 的「更新／即時更新」已可用，每次擷取已自動存 CSV）。操作手冊 Q14 已註明。
 - [ ] **操作手冊截圖來自示範模式**：實機畫面（真實 SCREEN_DUMP、示波器 P 值欄）接上儀器後要再補拍；畫面改版後用 `docs/make_images.py` 重產。

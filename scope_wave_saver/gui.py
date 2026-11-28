@@ -30,6 +30,7 @@ from .pmeas import MATH_MAX, NONE, PARAMS, default_rows, inst_max, parse as pm_p
 
 PASS_C, FAIL_C, ERR_C = ("#1a7f37", "#dafbe1"), ("#cf222e", "#ffebe9"), ("#9a6700", "#fff8c5")
 RED = "#cf222e"
+from . import tkfit as TF  # noqa: E402
 from .rails import MASTER_DEF, NAMES, NCH, SLAVE_DEF, UNIT_A, VNOM, name_rank  # noqa: E402
 from . import speccmp as SC  # noqa: E402
 from . import noise as NZ  # noqa: E402
@@ -189,6 +190,7 @@ class WaveSaverUI(tk.Tk):
         self._noise_card(self._left_card("noise", "突波／雜訊量測（過衝、欠衝、漣波 Vpp；PC 計算）", 10))
         self._monitor(body)
         self.after(200, self._restore_sashes)
+        self.after(300, lambda: TF.autowrap_all(self))     # 11-28：寫死 wraplength 的說明 → 跟框寬走，不被切
         self.after(400, lambda: self.body.pw.bind("<ButtonRelease-1>", lambda _e: self._persist_sash(), add="+"))
 
 
@@ -718,13 +720,16 @@ class WaveSaverUI(tk.Tk):
         ttk.Checkbutton(tb, text="擷取中暫停（不搶 USB）", variable=self._bv("pause_busy", True)).pack(side="left")
         hd = tk.Frame(rf, bg="#0E9BD8")
         hd.pack(fill="x", pady=(4, 0))
-        self.lb_head = tk.Label(hd, text="", bg="#0E9BD8", fg="white", font=(self.fam, 10, "bold"))
-        self.lb_head.pack(side="left")
+        # 11-28：按鈕、SCREEN_DUMP 先排（右邊），標題放剩下的寬度並自動換行 → 不會把按鈕擠掉
         for txt, cmd in (("⤢ 放大", None), ("📷 存這張（上下實圖）", lambda: self.do_save(data=False))):
             tk.Button(hd, text=txt, command=cmd, bg="#FFFFFF", fg="#0E9BD8", relief="flat", font=(self.fam, 9),
                       padx=6).pack(side="right", padx=3, pady=2)
         tk.Label(hd, text="SCREEN_DUMP 21:00:12" + ("　示意圖（未連實機）" if self.demo else ""), bg="#0E9BD8", fg="white",
                  font=(self.fam, 9)).pack(side="right", padx=6)
+        self.lb_head = tk.Label(hd, text="", bg="#0E9BD8", fg="white", font=(self.fam, 10, "bold"),
+                                anchor="w", justify="left")
+        self.lb_head.pack(side="left", fill="x", expand=True)
+        TF.autowrap(self.lb_head, pad=4, ref=self.lb_head)
         self.shot_area = tk.Frame(rf, bg="#000000")
         self.shot_area.pack(fill="both", expand=True)
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -740,8 +745,10 @@ class WaveSaverUI(tk.Tk):
         tb2.pack(fill="x")
         self.v_view = tk.StringVar(self, value="merge")
         ttk.Checkbutton(tb2, text="每通道分開排（stack）", variable=self._bv("stack", True), command=self._draw).pack(side="left")
-        ttk.Label(tb2, text="只看：兩台讀回的波形資料（WAVEFORM? ALL）畫在同一時間軸，觸發 t = 0 對齊；存檔一律存上下實圖",
-                  style="U.Muted.TLabel").pack(side="left", padx=8)
+        _l = ttk.Label(tb2, text="只看：兩台讀回的波形資料（WAVEFORM? ALL）畫在同一時間軸，觸發 t = 0 對齊；存檔一律存上下實圖",
+                       style="U.Muted.TLabel", justify="left")
+        _l.pack(side="left", padx=8, fill="x", expand=True)
+        TF.autowrap(_l, pad=2, minimum=80, ref=_l)
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from matplotlib.figure import Figure
         self.fig = Figure(figsize=(11, 8.5), dpi=96, facecolor="#FFFFFF")
@@ -760,12 +767,12 @@ class WaveSaverUI(tk.Tk):
         self._noise_tab(nzf)
         # -- P 量測（預設收合）
         pf = self._right_card("pmt", "P 量測結果", default_open=False, weight=1.0)
-        tv = ttk.Treeview(pf, columns=("sc", "p", "lab", "inst", "pc", "pct", "ok"), show="headings", height=8)
+        tbox, tv = TF.scrolled(pf, columns=("sc", "p", "lab", "inst", "pc", "pct", "ok"), show="headings", height=8)
         for c, h, w in (("sc", "示波器", 80), ("p", "P", 40), ("lab", "量測", 220), ("inst", "示波器值", 110),
                         ("pc", "PC 值", 110), ("pct", "差異 %", 70), ("ok", "比對", 70)):
             tv.heading(c, text=h)
-            tv.column(c, width=w, anchor="center")
-        tv.pack(fill="both", expand=True)
+            tv.column(c, width=w, anchor="center", stretch=c == "lab")
+        tbox.pack(fill="both", expand=True)
         self.tv_pm = tv
         # -- 存檔結果（預設收合）
         sf = self._right_card("saved", "存檔結果", default_open=False, weight=0.8)
@@ -959,17 +966,19 @@ class WaveSaverUI(tk.Tk):
         hd = ttk.Frame(top)
         hd.pack(fill="x")
         self.v_seq_sum = tk.StringVar(self, value="")
-        ttk.Label(hd, textvariable=self.v_seq_sum, font=(self.fam, 10, "bold"), foreground="#0E9BD8").pack(side="left")
         ttk.Button(hd, text="⟳ 用目前設定重算", style="U.Small.TButton", command=self._seq_recalc).pack(side="right")
+        _l = ttk.Label(hd, textvariable=self.v_seq_sum, font=(self.fam, 10, "bold"), foreground="#0E9BD8", justify="left")
+        _l.pack(side="left", fill="x", expand=True)
+        TF.autowrap(_l, pad=2, minimum=80, ref=_l)
         cols = ("dir", "ord", "sc", "ch", "rail", "ton", "rise", "slew", "dly", "lim", "ok", "note")
         heads = ("方向", "順序", "示波器", "CH", "rail", "上/下電 ms", "10↔90% ms", "slew rate", "延遲 ms", "限制 ms", "判定", "備註")
-        tv = ttk.Treeview(top, columns=cols, show="headings", height=8)
+        tbox, tv = TF.scrolled(top, columns=cols, show="headings", height=8)
         for c, h, w in zip(cols, heads, (40, 36, 80, 32, 64, 70, 72, 100, 64, 76, 48, 120)):
             tv.heading(c, text=h)
             tv.column(c, width=w, anchor="center", stretch=c == "note")
         tv.tag_configure("FAIL", foreground="#cf222e")
         tv.tag_configure("PASS", foreground="#1a7f37")
-        tv.pack(fill="both", expand=True)
+        tbox.pack(fill="both", expand=True)
         self.tv_seq = tv
         self.fig_seq = Figure(figsize=(11, 5.6), dpi=96, facecolor="#FFFFFF")
         self.cv_seq = FigureCanvasTkAgg(self.fig_seq, bot)
@@ -1011,6 +1020,7 @@ class WaveSaverUI(tk.Tk):
         order = SQ.sequence_text(rows)
         self.v_seq_sum.set(f"{title}{d}順序：{order}" + (f"　判定 {ov}" if ov else ""))
         SQ.draw(self.fig_seq, rows, waves, ref=self.v["seq_ref"].get(), fam=[self.fam, "Noto Sans CJK JP", "DejaVu Sans"])
+        TF.fig_margins(self.fig_seq, left=0.13, right=0.84, top=0.94, bottom=0.08)   # 畫布矮時 x 軸標籤不被切
         self.cv_seq.draw_idle()
 
 
@@ -1079,14 +1089,14 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(f, textvariable=self.v_spec_src, style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w")
         cols = ("ch", "nom", "rng", "meas", "ok")
         heads = ("通道", "標稱", "設計範圍", "實測", "判定")
-        tv = ttk.Treeview(f, columns=cols, show="headings", height=10)
+        tbox, tv = TF.scrolled(f, vbar=False, columns=cols, show="headings", height=10)
         for c, h, w in zip(cols, heads, (90, 56, 200, 70, 70)):
             tv.heading(c, text=h)
             tv.column(c, width=w, anchor="center", stretch=c == "rng")
         for tag, fg, bg in (("PASS", "#1a7f37", "#dafbe1"), ("FAIL", "#cf222e", "#ffebe9"),
                             ("N/A", "#656d76", "#f6f8fa"), ("REF", "#0550ae", "#ddf4ff")):
             tv.tag_configure(tag, foreground=fg, background=bg)
-        tv.pack(fill="x", pady=(2, 0))
+        tbox.pack(fill="x", pady=(2, 0))
         self.tv_spec_left = tv
 
     def _spec_tab(self, f):
@@ -1097,21 +1107,16 @@ class WaveSaverUI(tk.Tk):
         ttk.Button(hd, text="⟳ 重判", style="U.Small.TButton", command=lambda: self._spec_refresh()).pack(side="right")
         self.v_spec_notes = tk.StringVar(self, value="")
         ttk.Label(f, textvariable=self.v_spec_notes, style="U.Muted.TLabel", wraplength=900, justify="left").pack(anchor="w")
-        box = ttk.Frame(f)
-        box.pack(fill="both", expand=True)
         cols = ("ch", "nom", "min", "max", "tol", "unit", "src", "meas", "spec", "ok")
         heads = ("通道／項目", "標稱", "min", "max", "±%", "單位", "來源", "實測", "規格", "判定")
-        tv = ttk.Treeview(box, columns=cols, show="headings", height=12)
+        box, tv = TF.scrolled(f, columns=cols, show="headings", height=12)
+        box.pack(fill="both", expand=True)
         for c, h, w in zip(cols, heads, (110, 50, 60, 60, 40, 40, 200, 70, 220, 60)):
             tv.heading(c, text=h)
             tv.column(c, width=w, anchor="center", stretch=c in ("src", "spec"))
         for tag, fg, bg in (("PASS", "#1a7f37", "#dafbe1"), ("FAIL", "#cf222e", "#ffebe9"),
                             ("N/A", "#656d76", "#f6f8fa"), ("REF", "#0550ae", "#ddf4ff")):
             tv.tag_configure(tag, foreground=fg, background=bg)
-        vsb = ttk.Scrollbar(box, orient="vertical", command=tv.yview)
-        tv.configure(yscrollcommand=vsb.set)
-        tv.pack(side="left", fill="both", expand=True)
-        vsb.pack(side="right", fill="y")
         self.tv_spec = tv
 
     def _style_form_btns(self):
@@ -1437,13 +1442,13 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(hd, textvariable=self.v_nz_sum, font=(self.fam, 10, "bold"), foreground="#0E9BD8").pack(side="left")
         cols = ("rail", "vss", "ovs", "ovsp", "uns", "unsp", "rip", "ripp", "rms", "lim", "ok", "src")
         heads = ("rail", "穩態 Vss", "過衝 mV", "過衝 %", "欠衝 mV", "欠衝 %", "漣波 mVpp", "漣波 %", "RMS mV", "限值", "判定", "限值來源")
-        tv = ttk.Treeview(f, columns=cols, show="headings", height=7)
+        tbox, tv = TF.scrolled(f, columns=cols, show="headings", height=7)
         for c, h, w in zip(cols, heads, (80, 66, 62, 56, 62, 56, 72, 56, 56, 190, 48, 110)):
             tv.heading(c, text=h)
             tv.column(c, width=w, anchor="center", stretch=c in ("lim", "src"))
         for tag, fg, bg in (("PASS", "#1a7f37", "#dafbe1"), ("FAIL", "#cf222e", "#ffebe9"), ("N/A", "#656d76", "#f6f8fa")):
             tv.tag_configure(tag, foreground=fg, background=bg)
-        tv.pack(fill="x")
+        tbox.pack(fill="x")
         tv.bind("<<TreeviewSelect>>", lambda _e: self._noise_plot())
         self.tv_noise = tv
         self.fig_nz = Figure(figsize=(8, 2.6), dpi=96, facecolor="#FFFFFF")
@@ -1480,7 +1485,7 @@ class WaveSaverUI(tk.Tk):
         ax = fig.add_subplot(111)
         NZ.draw_rail(ax, x, self._waves_flat(), fam=NZ._cjk())
         ax.set_xlabel("時間 (ms)，t = 0 = 主觸發（淡藍 = 穩態窗口、虛線 = Vss、▲ 過衝、▼ 欠衝）", fontsize=8, family=NZ._cjk())
-        fig.subplots_adjust(left=0.07, right=0.99, top=0.80, bottom=0.2)
+        TF.fig_margins(fig, bottom_px=40, top_px=44, left=0.07, right=0.99, top=0.80, bottom=0.2)
         self.cv_nz.draw_idle()
 
     def _spec_csv(self, waves, sq_rows, pm_rows, noise_rows=None):
@@ -1998,11 +2003,11 @@ class WaveSaverUI(tk.Tk):
         self._nvme_auto_build(self.nvme_box)
         from . import nvmehost as NH
         cols = NH.COLS
-        tv = ttk.Treeview(self.nvme_box, columns=cols, show="headings", height=3)
+        tbox, tv = TF.scrolled(self.nvme_box, columns=cols, show="headings", height=3)
         for c in cols:
             tv.heading(c, text=NH.COL_ZH[c])
             tv.column(c, width=110 if c != "capacity" else 180, anchor="w", stretch=True)
-        tv.pack(fill="x", pady=(6, 0))
+        tbox.pack(fill="x", pady=(6, 0))
         self._nvme_tags(tv)
         self.tv_nvme = tv
         self.nvme_tab = None
@@ -2089,11 +2094,11 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(pf, text="上電後自動 rescan（需勾選）或按 ↻ 立刻 rescan 後列出每顆 NVMe。示範模式為模擬資料。",
                   style="U.Muted.TLabel").pack(anchor="w")
         cols = NH.COLS
-        tv = ttk.Treeview(pf, columns=cols, show="headings", height=8)
+        tbox, tv = TF.scrolled(pf, columns=cols, show="headings", height=8)
         for c in cols:
             tv.heading(c, text=NH.COL_ZH[c])
             tv.column(c, width=120 if c != "capacity" else 200, anchor="w", stretch=True)
-        tv.pack(fill="both", expand=True, pady=(4, 0))
+        tbox.pack(fill="both", expand=True, pady=(4, 0))
         self._nvme_tags(tv)
         self.tv_nvme_tab = tv
         self.nvme_tab = pf
@@ -2300,7 +2305,7 @@ class WaveSaverUI(tk.Tk):
         ax.tick_params(labelsize=7)
         if ax.lines:
             ax.legend(fontsize=7, loc="best", prop={"family": fam, "size": 7})
-        fig.subplots_adjust(left=0.07, right=0.99, top=0.95, bottom=0.2)
+        TF.fig_margins(fig, bottom_px=36, top_px=8, left=0.07, right=0.99, top=0.95, bottom=0.2)
         self.cv_arb.draw_idle()
         if a is not None:
             try:
@@ -2687,7 +2692,7 @@ class WaveSaverUI(tk.Tk):
             self.fig.axes[0].set_title("合一張：輔 6104B（虛線）＋ 主 8208HD（實線）· 共同時間軸（觸發 t = 0 對齊）",
                                        fontsize=10, family=fam, color="#0E9BD8")
             self.fig.axes[-1].set_xlabel("時間 (ms)", family=fam)
-            self.fig.subplots_adjust(left=0.1, right=0.98, top=0.96, bottom=0.05, hspace=0.08)
+            TF.fig_margins(self.fig, left=0.1, right=0.98, top=0.96, bottom=0.05, hspace=0.08)
         else:
             gs = self.fig.add_gridspec(8, 2, wspace=0.18, hspace=0.12)
             for col_i, (m, role) in enumerate(roles):
@@ -2710,7 +2715,7 @@ class WaveSaverUI(tk.Tk):
                                      fontsize=10, family=fam, color="#0E9BD8")
                     if k == n - 1:
                         ax.set_xlabel("時間 (ms)", family=fam, fontsize=8)
-            self.fig.subplots_adjust(left=0.04, right=0.99, top=0.95, bottom=0.06)
+            TF.fig_margins(self.fig, left=0.04, right=0.99, top=0.95, bottom=0.06)
         self.canvas.draw_idle()
 
 
