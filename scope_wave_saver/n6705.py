@@ -186,6 +186,15 @@ def start(dev, chans, output_on=True):
     return cmds
 
 
+def output_states(dev, chans=(1, 2, 3, 4)):
+    """各通道輸出 ON/OFF（OUTP? (@n) → 1/0）→ {ch: bool}；GUI 的「N6705 輸出」燈條每秒問一次"""
+    out = {}
+    for ch in chans:
+        r = str(dev.q(f"OUTP? (@{int(ch)})")).strip().upper()
+        out[int(ch)] = r.split(",")[0] in ("1", "ON", "+1")
+    return out
+
+
 def abort(dev, chans, output_off=True, keep=None):
     """安全中止：ABOR:TRAN → OUTP OFF（keep = {ch: V} 改成維持電壓）。每個指令都試，錯誤收集後一起丟"""
     keep = keep or {}

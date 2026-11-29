@@ -145,9 +145,32 @@ class WaveSaverUI(tk.Tk):
         bar2.pack(fill="x")
         self.v_status = tk.StringVar(self, value="連線中…")
         self.lb_status = ttk.Label(bar2, textvariable=self.v_status, anchor="e", foreground="#0969da")
-        self.lb_status.pack(side="right", fill="x", expand=True)
+        self.lb_status.pack(side="right")
         if self.demo:
             ttk.Label(bar2, text="【示範模式 · 模擬示波器】", foreground="#9a6700").pack(side="left")
+        # 2026-11-29 使用者：「Trigger 中 可以 UI 秀 bar lighting 流水燈」「6705 輸出時也要有 bar lighting indicator」
+        # → 共用元件 u2core.breathbar（Autotest 同一條燈條），狀態列中間兩條：
+        #   觸發：已 arm 等觸發／ARB 跑中 = 青色光帶由左往右流動；待命 = 淡灰；擷取暫停（斷線）= 灰；錯誤 = 橘
+        #   N6705 輸出：任一通道 OUTP ON = 流動（右邊標哪幾個 CH）；全部 OFF = 淡灰；N6705 沒連線 = 灰（每 0.5 s OUTP? 一次）
+        self._trig_state, self._psu_state = "idle", "—"
+        self.v_trig_bar, self.v_psu_bar = tk.StringVar(self, value="觸發：待命"), tk.StringVar(self, value="N6705：未連線")
+        lit = ttk.Frame(bar2)                     # 放在狀態列同一行（不多佔一列，版面高度不變）
+        lit.pack(side="left", fill="x", expand=True, padx=(12, 12))
+        lit.columnconfigure(1, weight=1)
+        lit.columnconfigure(3, weight=1)
+        self.trig_bar = self.psu_bar = None
+        try:
+            from u2core.breathbar import BreathBar
+            for col, var, attr, fn in ((0, self.v_trig_bar, "trig_bar", lambda: self._trig_state),
+                                       (2, self.v_psu_bar, "psu_bar", lambda: self._psu_state)):
+                ttk.Label(lit, textvariable=var, width=18, style="Muted.TLabel").grid(
+                    row=0, column=col, sticky="w", padx=(0 if col == 0 else 16, 6))
+                bb = BreathBar(lit, state=fn)
+                bb.grid(row=0, column=col + 1, sticky="we")
+                setattr(self, attr, bb)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠ 燈條載入失敗（u2core.breathbar）：{e}")
+        self.after(1500, self._psu_out_tick)
 
         # 版型例外：不收進 v9 切換列（一次只看一個區塊）→ 維持左設定 / 右波形並排，觸發設定和兩台波形同時看得到
         from u2core import pagetpl
@@ -1826,6 +1849,10 @@ class WaveSaverUI(tk.Tk):
                     self._fit_shots()
                 elif k == "readback":
                     self._apply_readback(it[1], it[2])
+                elif k == "psu_out":
+                    on = it[1]
+                    self._psu_state = "run" if on else "idle"
+                    self.v_psu_bar.set("N6705 輸出：" + ("ON " + "、".join(f"CH{c}" for c in on) if on else "全部 OFF"))
                 elif k == "vdiv":
                     n = self._fill_vdiv(it[1], it[2])
                     self.bg_result(it[1], it[3], True, f"{n} CH V/div、Offset 已帶回 ③ 通道表")
@@ -2580,9 +2607,46 @@ class WaveSaverUI(tk.Tk):
         st = self.STATE_TXT.get(state, state)
         return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state == "paused" else "")
 
+    TRIG_RUN_STATES = ("waiting", "arb")          # 觸發燈條流水的時機：已 arm 等觸發、N6705 ARB 跑中
+
+    def _set_trig(self, st, txt):
+        self._trig_state = st
+        self.v_trig_bar.set(f"觸發：{txt}")
+
+    def _psu_out_tick(self):
+        """每 0.5 s 問一次 N6705 各通道 OUTP? → 「N6705 輸出」燈條（背景執行緒；上一次還沒回來就跳過）"""
+        try:
+            psu = getattr(self, "psu", None)
+            if psu is None or not psu.up:
+                self._psu_state = "—"
+                self.v_psu_bar.set("N6705：未連線")
+            elif not getattr(self, "_psu_busy", False):
+                self._psu_busy = True
+
+                def job():
+                    try:
+                        from . import n6705 as N
+                        st = psu.call(lambda d: N.output_states(d))
+                        on = [ch for ch, v in sorted(st.items()) if v]
+                        self.q_ui.put(("psu_out", on))
+                    except Exception:  # noqa: BLE001
+                        pass
+                    finally:
+                        self._psu_busy = False
+                threading.Thread(target=job, daemon=True).start()
+        finally:
+            try:
+                self.after(500, self._psu_out_tick)
+            except tk.TclError:
+                pass
+
     def _on_cap(self, kind, d):
         N = self.cap.cfg["count"] if self.cap else 0
         if kind == "progress":
+            st = d.get("state", "")
+            self._set_trig("run" if st in self.TRIG_RUN_STATES else "ABORTED" if st == "paused" else "idle",
+                           {"waiting": "等觸發", "arb": "ARB 跑中，等觸發", "paused": "暫停（斷線）",
+                            "reading": "讀波形／存檔", "arming": "arm 中", "nvme": "等認盤"}.get(st, "擷取中"))
             self.v_prog.set(self._prog_text(d.get("n", 0), N, d.get("state", ""), d.get("msg", "")))
             self.v_status.set(f"擷取 {self._prog_text(d.get('n', 0), N, d.get('state', ''), d.get('msg', ''))}")
             self.lb_v.configure(text="暫停" if d.get("state") == "paused" else "擷取中",
@@ -2642,6 +2706,7 @@ class WaveSaverUI(tk.Tk):
             self.v_status.set(f"■ 掉盤，已停止擷取（第 {d['seq']} 次）— 波形已保留；N6705 輸出未關")
             self._nvme_fill(d["nvme"])
         elif kind in ("finished", "error"):
+            self._set_trig("ERROR" if kind == "error" else "idle", "錯誤停止" if kind == "error" else "待命")
             self.pb.stop()
             self.btn_go.configure(state="normal")
             self.btn_arb.configure(state="normal")

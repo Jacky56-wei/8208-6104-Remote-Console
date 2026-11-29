@@ -2,6 +2,15 @@
 
 ## 更新紀錄
 
+## 0.003 觸發中、N6705 輸出中顯示流水燈條（2026-11-29 使用者：「Trigger 中 可以UI 秀bar lighting 流水燈」「6705 輸出時也要有bar lighting indicator」）
+
+- 狀態列中間加兩條燈條（用 Autotest 共用元件 `u2core.breathbar.BreathBar`，跟 All in Test tool 同一條）：
+  - **觸發**：已 arm 等觸發、N6705 ARB 跑中 → 青色光帶由左往右流動；左邊文字跟著狀態（arm 中／等觸發／ARB 跑中，等觸發／讀波形／存檔／等認盤／待命）。斷線暫停灰、錯誤停止橘。
+  - **N6705 輸出**：每 0.5 s 讀一次各通道 `OUTP?`，任一通道 ON → 流動並標「ON CH3」；全部 OFF 淡灰；N6705 沒連線灰。
+- 放在原本的狀態列同一行，不多佔一列，版面高度不變（截圖座標不受影響）。
+- 檔案：`scope_wave_saver/gui.py`、`n6705.py`（`output_states`）；`tests/test_lightbar.py`（3 項）；操作手冊工具列表（新增 9、10）、`09_toolbar.png`、`01_overview.png` 與 PDF 更新。
+- 驗證：Linux Xvfb 1920×1080 示範模式 `python -m pytest tests` 82 passed；兩條燈條 `winfo_ismapped` = 1、629×10 px；示範模式跑 Test ID 11 ARB，觸發燈條依序「arm 中 → ARB 跑中，等觸發 → 讀波形／存檔 → 待命」，N6705 燈條在輸出期間「ON CH3」流動、結束「全部 OFF」。**實機 N6705 `OUTP? (@n)` 回應格式未驗證。**
+
 ## 0.002 V/div 讀回／寫入（2026-11-29 使用者：「Auto scale 調出來的 V/div 弄一個讀回儀器設定跟寫入儀器」）
 
 - **③ 通道表的 V/div、Offset 改成可編輯**（原本是寫死的示意文字），初值 = Auto scale 會設的值（`u2core.scopescale.best_vdiv`）。
@@ -355,7 +364,7 @@ REM 或：run.bat --real
 py -3 -m unittest discover -s tests
 ```
 
-目前 79 項（含 `test_vdiv_rw.py`：V/div、Offset 讀回／寫入、Auto scale 結果讀回；`test_testid_arb.py`：Test ID 3／5／10／11／12 case 數與波形同 `u2core.vinsv`、沒觸發強制擷取＋Auto scale、Test ID 11 case 7–10 N/A；`test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
+目前 82 項（含 `test_lightbar.py`：N6705 各通道輸出狀態、觸發燈條流動時機；`test_vdiv_rw.py`：V/div、Offset 讀回／寫入、Auto scale 結果讀回；`test_testid_arb.py`：Test ID 3／5／10／11／12 case 數與波形同 `u2core.vinsv`、沒觸發強制擷取＋Auto scale、Test ID 11 case 7–10 N/A；`test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
 
 ## 打包成 exe（Windows）
 
@@ -419,7 +428,8 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── test_noise.py                  突波／雜訊量測數學、限值、判定、⑨ 整合
 │   ├── test_nvmecheck.py              自動認盤判定、輪詢／重試、示範情境
 │   ├── test_testid_arb.py             Test ID 3／5／10／11／12 波形、沒觸發強制擷取＋Auto scale、TestID_結果.csv
-│   └── test_vdiv_rw.py                V/div、Offset 讀回／寫入（settings.read_vdiv／write_vdiv）
+│   ├── test_vdiv_rw.py                V/div、Offset 讀回／寫入（settings.read_vdiv／write_vdiv）
+│   └── test_lightbar.py               N6705 輸出狀態（output_states）、觸發燈條流動時機
 ├── docs/                              文件
 │   ├── 操作手冊.md                    圖文版操作手冊（繁體中文，給測試人員）
 │   ├── 操作手冊.pdf                   同上的 PDF（含圖與中文字型）

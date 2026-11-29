@@ -204,18 +204,27 @@ def out_toolbar():
     s = Shot("ov")
     items = [("▶ 擷取＋存檔", 1), ("■ 停止", 2), ("⚡ ARB＋擷取", 3), ("📷 存上下實圖", 4),
              ("PY_VAR", 5), ("⤓ 讀回儀器設定", 6), ("⤒ 寫入儀器設定", 7), ("已同步", 8)]
-    tb = s.im.crop((0, 0, 1920, 52))
-    cv = Image.new("RGB", (1920, 90), "white")
+    tb = s.im.crop((0, 0, 1920, 80))                 # 含狀態列（觸發 / N6705 輸出燈條）
+    cv = Image.new("RGB", (1920, 120), "white")
     cv.paste(tb, (0, 0))
     d = ImageDraw.Draw(cv)
     f = _font(19)
+
+    def num(b, n, y0=92, cx=None):
+        d.rounded_rectangle((b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2), radius=5, outline=RED, width=3)
+        cx = (b[0] + b[2]) // 2 if cx is None else cx
+        d.line((cx, b[3] + 2, cx, y0), fill=RED, width=2)
+        d.ellipse((cx - 14, y0, cx + 14, y0 + 28), fill=RED)
+        d.text((cx, y0 + 14), str(n), fill="white", font=f, anchor="mm")
     for t, n in items:
         b = s.find(t) if t != "PY_VAR" else s.find("PY_VAR", cls="Combobox")
-        d.rounded_rectangle((b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2), radius=5, outline=RED, width=3)
-        cx = (b[0] + b[2]) // 2
-        d.line((cx, b[3] + 2, cx, 62), fill=RED, width=2)
-        d.ellipse((cx - 14, 62, cx + 14, 90), fill=RED)
-        d.text((cx, 76), str(n), fill="white", font=f, anchor="mm")
+        num((b[0], b[1], b[2], min(b[3], 50)), n)
+    for t, n in (("觸發：", 9), ("N6705 輸出", 10)):             # 燈條：文字＋右邊那條
+        x0, y0, x1, y1 = s.find(t)
+        bars = sorted((e for e in s.g if e["cls"] == "Canvas" and abs(e["y"] + e["h"] / 2 - (y0 + y1) / 2) < 12
+                       and e["x"] > x1 - 4 and e["h"] <= 14), key=lambda e: e["x"])
+        x2 = bars[0]["x"] + bars[0]["w"] if bars else x1
+        num((x0, y0, x2, y1), n, y0=92, cx=x2 - 70)          # 圓圈放燈條右段，避開上面工具列的引線
     s.im = cv
     return s.save("09_toolbar.png")
 
