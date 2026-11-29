@@ -1,11 +1,28 @@
 # Dual Scope with Power Supply Remote（ScopeWaveSaver）
 
+## 更新紀錄
+
+## 0.001 ARB 只做 Test ID 3／5／10／11／12、沒觸發也存波形＋Auto scale、拿掉不需要的 UI（2026-11-29 使用者：「這個 Ui tool 定義給 3/5/10/11/12 用即可」「沒觸發也可存波形 +auto scale」「左下角記錄視窗可刪除 沒必要UI 呈現都可以刪除」）
+
+- **⑧ ARB 改成五個 Test ID 按鈕**（取代 Ramp／Brownout margin／Instant ON-OFF-ON 三個範本按鈕；舊範本仍留在 `arbtpl.py`，`--arb-tpl RAMP` 等還能用）。波形直接呼叫 Autotest_tool `u2core.vinsv`／`resetprofile`，與 All in Test tool 同一套定義；每個 case 一次 ARB＝一次擷取：
+  - Test ID 3：官方 13 個 t1（1.65 ms–5 s）× Ramp up／down = 26 case（`vinsv.ramp_config`；結束停在最後電壓，上／下交替不會先跳回 DC）
+  - Test ID 5：Falling 階梯 12 → 4 V、Rising 階梯 0 → 9 V，0.5 V／階、每階 20 ms（STA；選 M.2 自動換 `resetprofile.PARAMS["M2"]`）
+  - Test ID 10：80–120 % 九個準位（12 V 用表列 9.6–14.4 V），每準位停 3 s
+  - Test ID 11：表上 case 1–6（t = 10／20／30／40／150／250 ms），每個 case 先 0 V 再 ON（t 從 ON 起算）→ 0 V 2 s → VIN；case 7–10 需 DUT UART 下 CAP test，本工具不跑，結果表列 N/A
+  - Test ID 12：intermediate potential 4 個 pattern（6 V 維持 3 ms／3 s，含 cycle 10 次）
+  - 主觸發斜率跟 Test ID：3、5 = Either，10、11、12 = Falling；Test ID 模式下「掃描」固定逐 case（選單停用）
+- **`TestID_結果.csv`**：每個 case 一列（序號｜Test ID｜Case｜條件｜Point｜觸發｜PC recognition｜Notes｜資料夾）；PC recognition = 上電後自動 rescan 認盤（OK → PASS、掉盤／降速… → FAIL、沒啟用或 SSH 失敗 → N/A）。
+- **沒觸發也存波形＋Auto scale**（⑧ 勾選框，預設開）：ARB 跑完主（C8 RSTn）沒觸發 → 主送 `FRTR` 強制擷取（輔沒跟也送），照常存波形、算時序／突波；`summary.csv` 新增「觸發方式」欄（主觸發／未觸發 → 強制擷取／未觸發（沒存波形））；存完兩台 Auto scale（`u2core.scopescale.auto_scale_channels`，VIN／VBUS 範圍 = 這組 ARB 最高電壓，例如 Test ID 10 = 14.4 V）。取消勾選 = 舊行為。示範模式 `SimScope` 支援 `FRTR`。
+- **拿掉不需要的 UI**：右欄「紀錄」面板（紀錄只寫 `桌面\scope waveform\scope_wave_saver.log`）、工具列沒接功能的「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」、狀態列「子視窗：點 ▾/▸…」提示，以及各卡片裡的長說明文字（ARB 流程改成 ⚡ 按鈕的滑鼠提示）。左欄不再被長說明撐寬 → `left_ratio` 固定 1125／1920，版面同改版前。
+- 檔案：`scope_wave_saver/arbtpl.py`（`TESTIDS`、`tid_cases`、`vmax`）、`capture.py`（強制擷取、Auto scale、Test ID 結果表）、`gui.py`、`lecroy.py`（`FRTR`）、`tests/test_testid_arb.py`（11 項，含示範模式整段擷取）；`docs/make_images.py` 跟新版面、28 張截圖與操作手冊 PDF（41 頁）重產；新截圖 `screenshots/ui_arb_testid.png`。
+- 驗證：Linux Xvfb 1920×1080 示範模式，`python -m pytest tests` 76 passed；GUI 量測五個 Test ID 按鈕、參數欄、勾選框 `winfo_ismapped` = 1 且高度 > 0；示範模式 `--arb-tpl SV10／SV11／SV12 --arb 1` 整段跑完（Test ID 10 九個 case 全部「未觸發 → 強制擷取」並存波形）。**實機（N6705、兩台示波器 `FRTR`、Auto scale）未驗證。**
+
 > 2026-11-29 使用者：GitHub repo 由 `8208-6104-Remote-Console` 改名為 `Dual-Scope-with-Power-Supply-Remote`（雙示波器 8208HD＋6104B ＋ N6705 電源遠端控制）。舊網址 GitHub 會自動轉址。
 
 中控電腦上的雙示波器遠端工具：主 **Teledyne LeCroy WaveRunner 8208HD（MASTER，8 CH）** ＋ 輔 **HDO6104B（SLAVE，4 CH）**。
 設定觸發與 bus name、P1–P24 量測，連線後在背景自動對時、Auto scale，並把主 **Aux Out → 輔 EXT** 設成主從觸發（不用 10 MHz 同步）。兩台 **SCREEN_DUMP 實圖**上下無縫接合顯示，波形與量測存到中控電腦。
 
-電源方面接 Keysight **N6705**，用一套共用的參數式 ARB 範本（Ramp／Brownout margin／Instant ON-OFF-ON）套到**一個**選中的輸出通道（CH1／CH3 選擇，**預設 CH3 VIN**；CH2／CH4 在進階）。選用 Linux SSH 做 NVMe rescan；U.2／M.2 電源設計表可與實測做判比。
+電源方面接 Keysight **N6705**，ARB 只做 **Test ID 3／5／10／11／12**（波形同 All in Test tool `u2core.vinsv`），套到**一個**選中的輸出通道（CH1／CH3 選擇，**預設 CH3 VIN**；CH2／CH4 在進階）。選用 Linux SSH 做 NVMe rescan；U.2／M.2 電源設計表可與實測做判比。
 
 > **目前狀態：預設為示範模式**（模擬示波器 `SimScope` ＋ 模擬 N6705 `SimN6705`）。連續擷取、上／下電時序、USB 重連、ARB＋擷取都已在示範模式跑過；畫面上的示波器圖是 **PLACEHOLDER 示意圖**。加 `--real` 才走 USB VISA 接實機，**尚未實機測試**。
 
@@ -32,7 +49,7 @@ flowchart TB
   subgraph ctrl ["流程控制"]
     CAP["capture.py　連續擷取／ARB＋擷取／存檔／summary.csv"]
     SET["settings.py　讀回／寫入儀器設定"]
-    TPL["arbtpl.py　Ramp／Brownout／ON-OFF-ON"]
+    TPL["arbtpl.py　Test ID 3／5／10／11／12"]
     LNK["link.py　每台一把鎖、心跳、USB 自動重連"]
     NVC["nvmecheck.py　上電後自動認盤＋判定（背景執行緒）"]
   end
@@ -220,17 +237,19 @@ sequenceDiagram
 
 **USB 自動重連（`link.py`）** — VISA 錯誤或逾時標成斷線並背景重試（退避 1–30 s）；重連後先重做背景設定。閒置每 3 s 心跳。連續擷取中斷線會暫停，重連後重做該序號。示範可用 `--unplug 6104B:4@3` 或 ⚙ 裡的「模擬拔 USB」。
 
-**⑧ N6705 ARB** — 一套共用範本，一次只套一個通道（預設 CH3 VIN；選 U.2 時標稱 12 V，選 M.2 時 3.3 V）：
+**⑧ N6705 ARB（Test ID 3／5／10／11／12）** — 五個 Test ID 按鈕，一次只套一個通道（預設 CH3 VIN；選 U.2 時標稱 12 V，選 M.2 時 3.3 V）。每個 case 一次 ARB＝一次擷取，「⇄逐 case」欄位用 / 分隔：
 
-| 範本 | 重點參數 | 下載成 |
-|---|---|---|
-| Ramp | 起始／結束 V、延遲、上升、停留、下降、結束停留、重複 | 原生 Trapezoid |
-| Brownout margin | 標稱、掉到（V 或 %，可掃描例如 `-5%/-10%/-20%`）、時間與重複 | 單一準位 = Trapezoid；多段合併 = User Defined |
-| Instant ON-OFF-ON | ON 準位、先 ON 停留、OFF 時間（可掃描）、再 ON 停留、重複 | User Defined（ON → 0 V → ON） |
+| Test ID | 每個 case 的波形 | 預設 case | 下載成 | 觸發斜率 |
+|---|---|---|---|---|
+| 3 Voltage ramp | 0 V ↔ VIN，Ramp up／down 各一次，結束停在最後電壓 | t1 = 官方 13 個（1.65 ms–5 s）→ 26 case | RAMP | Either |
+| 5 Reset IC | Falling 階梯 VIN → 結束 V、Rising 階梯 0 → 結束 V | 12 → 4 V／0 → 9 V，0.5 V、20 ms／階（M.2：3.3 → 2.3 V／0 → 3.3 V，0.1 V） | Staircase | Either |
+| 10 Voltage margin | VIN 設到準位並停留 | 80–120 % 九個（12 V 用表列 9.6–14.4 V），3 s | User Defined | Falling |
+| 11 Instant ON/OFF | 0 V → VIN 維持 t → 0 V 2 s → VIN | 表上 case 1–6（7–10 需 DUT UART → N/A） | User Defined | Falling |
+| 12 Brownout | VIN → 6 V（50 %）維持 3 ms／3 s → VIN，含 cycle | Pattern 1–4，cycle 10 | User Defined | Falling |
 
-流程：兩台 arm → 下載 ARB → `OUTP ON` → `INIT:TRAN`（只對選中通道）→ `*TRG` → 等主觸發（逾時 = ARB 長度 + 1 s）。沒觸發（例如淺 Brownout 未掉到 UVLO、RSTn 沒跳）→ `summary.csv` 記「未觸發」並換下一個掃描值。■ 停止、錯誤或關視窗會 `ABOR:TRAN` 並可視需要 `OUTP OFF`。N6705 同樣走自動連線與重連；連線後只做 `*CLS` 與對時，**不動輸出**。
+流程：兩台 arm → 下載這個 case 的 ARB → `OUTP ON` → `INIT:TRAN`（只對選中通道）→ `*TRG` → 等主觸發（逾時 = ARB 長度 + 1 s）。**沒觸發**（例如 Test ID 10 準位、6 V brownout 沒 reset）→ 勾「沒觸發也存波形」（預設）時主送 `FRTR` 強制擷取，照常存檔與分析，`summary.csv`「觸發方式」= 未觸發 → 強制擷取，存完兩台 Auto scale；強制擷取存的是當下畫面那一段，時基要涵蓋 ARB 事件。每個 case 一列寫進 `TestID_結果.csv`。■ 停止、錯誤或關視窗會 `ABOR:TRAN` 並可視需要 `OUTP OFF`。N6705 同樣走自動連線與重連；連線後只做 `*CLS` 與對時，**不動輸出**。
 
-示範模式裡，模擬 N6705 的 VIN 會帶動模擬 DUT（VIN ≥ 9.6 V 依序上電、< 9.0 V 依序下電），主觸發看 C8 RSTn。淺 Brownout −10%／−20% 在模擬中通常「未觸發」，−50% 才會觸發；實機 reset IC 行為需另確認。範例：`samples/ARB_Brownout_示範/`、`samples/ARB_ON-OFF-ON_示範/`。
+示範模式裡，模擬 N6705 的 VIN 會帶動模擬 DUT（VIN ≥ 9.6 V 依序上電、< 9.0 V 依序下電），主觸發看 C8 RSTn；Test ID 10 的準位在模擬中不會 reset → 全部強制擷取。實機 reset IC 行為需另確認。
 
 **Linux NVMe rescan（選用，預設關閉）** — 在 ⑧ 勾選後才展開。啟用後 ① 連線列顯示 Linux 主機（綠／灰／紅點，背景探詢與重連），① 下方一行碟機摘要，完整表在可收合的認碟卡。實機 SSH 需要另行安裝 `paramiko`（不在 `requirements.txt`，exe 也未打包）。示範模式用模擬資料。`--nvme` 可在示範裡立刻啟用。
 
@@ -239,9 +258,7 @@ sequenceDiagram
 | 觸發時機 | 何時開始 |
 |---|---|
 | 上電擷取（方向判定為上電） | 主觸發後 settle |
-| ARB Ramp | ARB 跑完後 settle |
-| Brownout margin | ARB 跑完（恢復後）settle，含「未觸發」的那一次 |
-| Instant ON-OFF-ON | ARB 跑完（ON 階段）settle |
+| ARB（Test ID 3／5／10／11／12） | 這個 case 的 ARB 跑完後 settle（含沒觸發、強制擷取的那一次） |
 
 判定：**OK**（認到、link 正常）／**掉盤**（沒認到，或比基準少顆）／**降速**、**降寬**、**降速降寬**（低於預期值）／**SMART 警告**（`critical_warning` ≠ 0）／**連線失敗**（SSH 問題，不算掉盤）。預期 link 可填 `Gen4 x4` 之類；空白 = 以**第一次 OK** 為基準，之後比基準低才算。結果會顯示在 ① 下方一行碟機摘要（綠 OK／黃 降速降寬 SMART／紅 掉盤）、認碟表、存檔清單，並寫進 `summary.csv`（`NVMe 數`、`NVMe 判定`、`NVMe 速度`、`NVMe 寬度`、`NVMe SMART`、`NVMe 嘗試`、`NVMe 說明`、`NVMe 觸發`，加上裝置／型號／序號／容量／韌體／BDF／Link）、`info.json` 與該次資料夾旁的 `nvme_check.log`。
 
@@ -272,7 +289,7 @@ sequenceDiagram
 
 **DUT 規格（最上方固定列）＋ ⑨ 設計規格判比** — U.2／U.3（VIN 12 V）或 M.2（VIN 3.3 V）與電源設計表下拉、總判定，放在 ① 之上、不收合。⑨ 是可收合的實測 vs 設計範圍表。跟隨 Autotest_tool（`u2core.dutspec`／`powerprofile`／`designspec.compare`）；沒有 `U2_TOOL_DIR` 時改用隨附副本 `scope_wave_saver/specs/dut_power/`。設計值標明「非正式規格」。公開輸入另列、不與設計表混寫：U.2 12V ±8%（11.04–12.96 V；設計表 VIN 為 11.4–13.2）、M.2 3.3V ±5%（3.135–3.465 V）。缺 min–max 的軌標 **待填**，不臆造（見下方待辦）。
 
-**版面** — 視窗針對 1920×1080，預設約 **1920×1040**（留工作列）；程式會在 Windows 上試 `state("zoomed")` 最大化（尚未在實機 Windows 確認）。①–⑩ 與右欄各區可收合、拖標題改順序、拉分隔條、⧉ 拆成獨立視窗；狀態存 `%APPDATA%\scope_wave_saver\ui_layout.json`（Linux：`~/.config/scope_wave_saver/ui_layout.json`）。工具列：▶ 擷取＋存檔、■ 停止、⚡ ARB＋擷取、⟳ 實圖即時更新、📷 存上下實圖、⤓ 讀回／⤒ 寫入儀器設定。
+**版面** — 視窗針對 1920×1080，預設約 **1920×1040**（留工作列）；程式會在 Windows 上試 `state("zoomed")` 最大化（尚未在實機 Windows 確認）。①–⑩ 與右欄各區可收合、拖標題改順序、拉分隔條、⧉ 拆成獨立視窗；狀態存 `%APPDATA%\scope_wave_saver\ui_layout.json`（Linux：`~/.config/scope_wave_saver/ui_layout.json`）。工具列：▶ 擷取＋存檔、■ 停止、⚡ ARB＋擷取、📷 存上下實圖、⤓ 讀回／⤒ 寫入儀器設定（11-29 拿掉沒接功能的按鈕與「紀錄」面板）。
 
 突波／雜訊畫面：`ui_noise_main.png`（⑩ 設定 ＋ 結果表／最差 rail 波形）、`ui_noise_spec.png`（⑨ 的突波／雜訊區段）、`ui_noise_arb.png`（ARB 擷取後）、`noise_capture_突波雜訊.png`（每次擷取存的圖）。
 
@@ -304,7 +321,7 @@ REM 或：run.bat --real
 | `--view stack\|merge\|seq` | 開在上下實圖／合一張／上／下電時序（預設 `stack`） |
 | `--capture N` | 啟動後自動擷取 N 次（0 = 直到停止） |
 | `--arb N` | 啟動後自動 ⚡ ARB＋擷取，循環 N 次 |
-| `--arb-tpl RAMP\|BROWNOUT\|ONOFFON` | 示範／測試用共用範本 |
+| `--arb-tpl SV3\|SV5\|SV10\|SV11\|SV12` | 示範／測試：選 Test ID（舊範本 `RAMP／BROWNOUT／ONOFFON` 仍可用） |
 | `--arb-ch 1\|2\|3\|4` | ARB 輸出通道（預設 3） |
 | `--form U2\|M2` | DUT 規格 |
 | `--profile <名稱>` | 電源設計表名稱 |
@@ -328,7 +345,7 @@ REM 或：run.bat --real
 py -3 -m unittest discover -s tests
 ```
 
-目前 64 項（含 `test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
+目前 76 項（含 `test_testid_arb.py`：Test ID 3／5／10／11／12 case 數與波形同 `u2core.vinsv`、沒觸發強制擷取＋Auto scale、Test ID 11 case 7–10 N/A；`test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
 
 ## 打包成 exe（Windows）
 
@@ -360,11 +377,11 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── gui.py                         主視窗、工具列、①–⑩、指令列
 │   ├── foldui.py                      子視窗收合／拖移／分隔條／ui_layout.json
 │   ├── tkfit.py                       文字不被截斷：FitTree 自動欄寬＋水平捲軸、說明 Label 跟框寬換行、圖表留邊
-│   ├── capture.py                     連續擷取與 ARB＋擷取流程、存檔、summary.csv
+│   ├── capture.py                     連續擷取與 ARB＋擷取流程、沒觸發強制擷取＋Auto scale、存檔、summary.csv、TestID_結果.csv
 │   ├── lecroy.py                      LeCroy VISA 與示範 SimScope
 │   ├── link.py                        每台儀器一把鎖、心跳、USB 自動重連
 │   ├── n6705.py                       N6705 ARB 下載／啟動／安全中止與 SimN6705
-│   ├── arbtpl.py                      三種參數式 ARB 範本與掃描
+│   ├── arbtpl.py                      Test ID 3／5／10／11／12 ARB（u2core.vinsv）＋舊的三種參數式範本
 │   ├── settings.py                    讀回／寫入觸發、時基、通道、P、主從同步
 │   ├── busname.py                     通道 Alias／Label
 │   ├── rails.py                       通道名、標稱、SIGNAL_ORDER 列序
@@ -391,7 +408,8 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── test_speccmp.py                規格判比、版面遷移、NVMe 示範列
 │   ├── test_slave_first.py            輔機訊號列序
 │   ├── test_noise.py                  突波／雜訊量測數學、限值、判定、⑨ 整合
-│   └── test_nvmecheck.py              自動認盤判定、輪詢／重試、示範情境
+│   ├── test_nvmecheck.py              自動認盤判定、輪詢／重試、示範情境
+│   └── test_testid_arb.py             Test ID 3／5／10／11／12 波形、沒觸發強制擷取＋Auto scale、TestID_結果.csv
 ├── docs/                              文件
 │   ├── 操作手冊.md                    圖文版操作手冊（繁體中文，給測試人員）
 │   ├── 操作手冊.pdf                   同上的 PDF（含圖與中文字型）
@@ -404,7 +422,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── 連續擷取_示範/                  上電＋下電各一次及 summary.csv
 │   ├── ARB_Brownout_示範/             含未觸發的淺 brownout 列
 │   └── ARB_ON-OFF-ON_示範/
-└── screenshots/                       示範模式 UI 截圖（25 張）
+└── screenshots/                       示範模式 UI 截圖（26 張；ui_arb_testid.png = ⑧ Test ID 畫面）
 ```
 
 擷取過程紀錄另外寫到 `桌面\scope waveform\scope_wave_saver.log`。
@@ -414,7 +432,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 - [x] **文字顯示檢查（2026-11-28）**：1920×1080 示範模式逐一展開每張卡片稽核。修正：所有結果表（規格判比、時序、突波／雜訊、P 量測、NVMe、左側規格表）欄寬依內容自動調、不再把字切掉，表比框寬時用水平捲軸；寫死 `wraplength` 的說明改跟框寬換行（原本 780／900 px，框較窄就被切）；實圖標題列先排按鈕，原本「⤢ 放大」被擠成一半、「📷 存這張」與 SCREEN_DUMP 時間被擠出畫面；時序／合一張／突波／ARB 圖表的 x 軸標籤在畫布變矮時不再被切。實機 Windows（微軟正黑體）字寬與 Linux（Noto Sans CJK）略不同，要在實機看一次。
 - [x] **操作手冊接手（2026-11-29）**：合併 main、移除誤提交的示範擷取結果（`C:\Users\Jacky\Desktop\scope waveform/`，170 個檔）並由 `.gitignore` 擋掉；修 11-28 文字換行造成「合一張」卡片一直重排（示範模式卡住）；`docs/make_images.py` 改一次一個截圖（4 個同時跑時左側卡片標題來不及畫）、`all` 會一併裁切標註、截圖前把滑鼠移開（提示框不再擋圖）；28 張截圖與 PDF（40 頁）用目前畫面重產。
 - [ ] **`--real` 實機驗證**（儀器尚未接上）。示範模式已跑過連線 → 背景設定 → arm → ARB → 觸發 → 讀／存 → 時序 → 斷線重連；實機 USB VISA 流程尚未測過。
-- [ ] **工具列三個保留按鈕尚未接功能**：「⟳ 實圖即時更新」、「結果資料夾」、「匯出 CSV／報告」（`gui.py` 把後兩者的處理函式設成空函式；右欄 R1 的「更新／即時更新」已可用，每次擷取已自動存 CSV）。操作手冊 Q14 已註明。
+- [x] **工具列三個保留按鈕**（2026-11-29）：「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」沒接功能，連同右欄「紀錄」面板一起拿掉（使用者：「沒必要 UI 呈現都可以刪除」）。操作手冊 Q14 已改。
 - [ ] **操作手冊截圖來自示範模式**：實機畫面（真實 SCREEN_DUMP、示波器 P 值欄）接上儀器後要再補拍；畫面改版後用 `docs/make_images.py` 重產。
 - [ ] **Windows 最大化**：程式在 1920×1080 會設約 1920×1040 並呼叫 `state("zoomed")`，尚未在實機 Windows 確認。
 - [ ] **實機 SSH／Linux NVMe rescan**：連線列狀態、一行碟機資訊、認碟表、擷取後更新；目前只有示範模擬資料。
@@ -430,7 +448,9 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
   - **slew／Δt 正式上下限**（⑦ 由使用者自填；設計參考只記錄 soft-start／RSTn typ，不計入總判定）
 - [ ] **突波／雜訊預設限值待確認**：目前用「過衝 ≤ 5 %、欠衝 ≤ 5 %、漣波 Vpp ≤ 2 %」（佔 Vss）的工程預設，**不是正式規格**；請依實際規格改 ⑩，或在設計表 JSON 加 `ovs_pct`／`uns_pct`／`ripple_pct`／`ripple_mv`。確認前預設限值的判定不計入 ⑨ 總判定。
 - [ ] **突波／雜訊實機驗證**：目前只用示範波形驗證。實機要確認取樣點數／時基夠不夠（高頻漣波會偏低）、示波器頻寬限制設定與 ⑩ 數位低通是否一致、探棒（彈簧接地）量到的雜訊，以及穩態窗口（等待時間、容許帶）在真實上電波形上抓得對。
-- [ ] **淺 Brownout（−10%／−20%）**：模擬中 VIN 需低於約 9.0 V（UVLO）RSTn 才會掉，故這兩檔常記「未觸發」。實機 reset IC 是否在較淺掉電就動作，需接儀器後確認。
+- [ ] **Test ID 3／5／10／11／12 實機驗證**（只在示範模式跑過）：N6705 下載 RAMP／STA／User Defined 的實際波形、Test ID 11 前段 0 V 與 2 s OFF、Test ID 12 cycle 點數；兩台示波器 `FRTR` 強制擷取（輔是否會跟、要不要另外送）、強制擷取後 Auto scale 的 V/div；時基要涵蓋 ARB 事件（Test ID 3 最長 5 s ramp、Test ID 12 3 s hold）。
+- [ ] **Test ID 11 case 7–10**：需要 DUT UART 下「CAP test」（127 s 級），本工具沒有 DUT UART，結果表列 N/A；要做就加 UART 連線，或改在 All in Test tool 跑。
+- [ ] **Test ID 5 階梯門檻**：U.2 預設照 `resetprofile.PARAMS["U2"]`（Falling 12 → 4 V、Rising 0 → 9 V、0.5 V／階、20 ms／階：每階停留是工具預設，非規範值），實機要確認 RSTn H→L／L→H 有越過、每階時間夠 reset IC 反應。
 
 ## 參考（Autotest_tool／All in Test tool）
 

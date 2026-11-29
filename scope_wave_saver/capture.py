@@ -10,7 +10,11 @@
   6. 讀：兩台 SCREEN_DUMP、開啟通道 Cn:WAVEFORM? ALL、P 量測（示波器值 ＋ PC 值）
   7. 存：<序號>_畫面_上下.png（上下無縫）、兩台原始實圖、.trc / CSV / NPZ、P 量測 CSV、上 / 下電時序（含 slew rate）CSV ＋ PNG、info.json
   ARB（N6705，cfg["arb"]）：兩台 arm 完 → 下載各通道 ARB（每次擷取用掃描的下一個值）→ OUTP ON → INIT:TRAN → *TRG
-     → 等主觸發（逾時 = ARB 長度 + 1 s；沒觸發 = DUT 沒掉電 / 觸發條件沒成立 → summary 記「未觸發」、換下一個值）
+     → 等主觸發（逾時 = ARB 長度 + 1 s；沒觸發 = DUT 沒掉電 / 觸發條件沒成立）
+       ● 2026-11-29 使用者：「沒觸發也可存波形 + auto scale」→ cfg["force_on_miss"]（預設開）：主送 FRTR 強制擷取
+         （輔沒跟就也送 FRTR），一樣存波形、算時序／突波、summary「觸發方式」= 未觸發 → 強制擷取；
+         存完兩台依 cfg["autoscale"] 做 Auto scale（VIN 範圍 = 這組 ARB 最高電壓）。關掉 → 舊行為：summary 記「未觸發」、不存波形
+     Test ID（SV3／5／10／11／12）：每個 case 一列寫到 TestID_結果.csv（Case | 條件 | Point | 觸發 | PC recognition | Notes）
      停止 / 錯誤 → N6705 安全中止（ABOR:TRAN → OUTP OFF，或維持最後電壓）
   7b. 突波／雜訊（noise.py：過衝、欠衝、漣波 Vpp，PC 算）→ 突波雜訊.csv／.png、summary.csv 欄位
   7c. 上電後自動 NVMe rescan（選用，nvmecheck.py 背景執行）→ 判定寫入 summary.csv、info.json、nvme_check.log
@@ -40,6 +44,8 @@ from .speccmp import SPEC_CSV
 from .rails import SLAVE_DEF, sort_rails
 
 POLL_S = 0.015
+FORCE_WAIT_S = 3.0
+TID_HEAD = ["序號", "Test ID", "Case", "條件", "Point", "觸發", "PC recognition", "Notes", "資料夾"]
 ARM_CONFIRM_S = 5.0
 SLAVE_WAIT_S = 3.0
 INR_NEW_SIGNAL = 0x0001
@@ -144,6 +150,8 @@ class Capture:
         self._nv = None                        # nvmecheck.AutoRescan（上電後自動 rescan 認盤，選用）
         self._nvme_last = None
         self._hold_output = False              # 掉盤停止：N6705 只停 ARB、不關輸出
+        self._trig_how = "主觸發"
+        self._tid_rows = []
 
     # ---------------------------------------------------------------- 控制
     def start(self):
@@ -188,6 +196,7 @@ class Capture:
                     if self._arb_on():                       # ARB：沒觸發也是結果（例 Brownout 沒造成 reset）
                         self.log(f"⚠ 第 {seq} 次：{e}（ARB {self._arb_txt}）→ 記為未觸發，換下一個")
                         self._summary_miss(seq, str(e))
+                        self._tid_row(seq, "未觸發（沒存波形）", "")
                         self.done = seq
                         self.emit("captured", {"seq": seq, "N": n_tot, "missed": True, "msg": str(e), "arb": self._arb_txt,
                                                "nvme": getattr(self, "_nvme_last", None)})
@@ -208,6 +217,10 @@ class Capture:
                 self._flush_pending(final=True)
             except Exception:  # noqa: BLE001
                 pass
+            try:
+                self._tid_finish()
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ TestID_結果.csv 寫入失敗：{e}")
             if self._arb_on():
                 self._arb_safe("掉盤停止" if self._hold_output else "停止" if self.stop_evt.is_set() else "結束",
                                hold=self._hold_output)
@@ -305,7 +318,86 @@ class Capture:
         for cmd in ST.trigger_cmds(ch, level, slope):
             link.w(cmd)
 
-    ARB_PHASE = {"RAMP": "ARB Ramp 上電後", "BROWNOUT": "Brownout 恢復後", "ONOFFON": "ON-OFF-ON 的 ON 之後"}
+    ARB_PHASE = {"RAMP": "ARB Ramp 上電後", "BROWNOUT": "Brownout 恢復後", "ONOFFON": "ON-OFF-ON 的 ON 之後",
+                 "SV3": "Test ID 3 ARB 結束後", "SV5": "Test ID 5 ARB 結束後", "SV10": "Test ID 10 準位停留後",
+                 "SV11": "Test ID 11 再 ON 之後", "SV12": "Test ID 12 恢復後"}
+
+    # ---------------------------------------------------------------- 沒觸發 → 強制擷取 ＋ Auto scale
+    def _force(self, link, wait_s=FORCE_WAIT_S):
+        """FRTR（FORCE_TRIGGER）：SINGLE 狀態下立刻擷取一筆 → 等 INR? / TRIG_MODE? 確認"""
+        link.w("FRTR")
+        return wait_trig(link, wait_s, self.stop_evt)
+
+    def _autoscale(self, seq):
+        """強制擷取後兩台 Auto scale（u2core.scopescale.auto_scale_channels；示範模式只記錄）"""
+        plan = self.cfg.get("autoscale") or {}
+        if not plan:
+            return
+        for ln in self.links.values():
+            chans = plan.get(ln.model) or []
+            if not chans:
+                continue
+            try:
+                if getattr(ln.dev, "sim", False):
+                    self.log(f"Auto scale（第 {seq} 次強制擷取後，{ln.model} {len(chans)} CH）：示範模式只記錄")
+                    continue
+                from u2core.scopescale import auto_scale_channels
+                ln.call(lambda d, chans=chans: auto_scale_channels(d.w, d.q, chans, verify=False))
+                self.log(f"Auto scale（第 {seq} 次強制擷取後）：{ln.model} {len(chans)} CH"
+                         + "；".join(f"C{x['ch']} {x['vmax']:g} V" for x in chans if x.get("vmax")))
+            except Disconnected:
+                raise
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ Auto scale 失敗（{ln.model}）：{type(e).__name__}: {e}")
+
+    # ---------------------------------------------------------------- Test ID 結果表
+    def _tid_info(self):
+        chs = (self._arb_info or {}).get("channels") or []
+        return chs[0] if chs and chs[0].get("test_id") else None
+
+    @staticmethod
+    def _rec(nv):
+        if not nv:
+            return "N/A", "沒有啟用 Linux NVMe rescan"
+        r = nv.get("result")
+        if r == NV.OK:
+            return "PASS", ""
+        if r == NV.ERR:
+            return "N/A", f"{r}：{nv.get('detail', '')}".strip("：")
+        return "FAIL", f"{r}" + (f"：{nv['detail']}" if nv.get("detail") else "")
+
+    def _tid_row(self, seq, how, folder):
+        x = self._tid_info()
+        if x is None:
+            return
+        rec, note = self._rec(self._nvme_last)
+        self._tid_rows.append([seq, f"Test ID {x['test_id']}", x.get("case", ""), x.get("case_label", ""), x.get("point", ""),
+                               how, rec, note, os.path.basename(folder) if folder else ""])
+        self._tid_write()
+
+    def _tid_write(self, extra=()):
+        if not self._tid_rows and not extra:
+            return
+        with open(os.path.join(self.run_dir, "TestID_結果.csv"), "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f)
+            w.writerow(TID_HEAD)
+            w.writerows(self._tid_rows)
+            w.writerows(extra)
+
+    def _tid_finish(self):
+        """Test ID 11：表上 case 7–10（127 s 級，需 DUT UART 下 CAP test）本工具不跑 → 結果表列 N/A"""
+        if not self._tid_rows or self._tid_rows[0][1] != "Test ID 11":
+            return
+        from . import arbtpl as T
+        try:
+            from u2core import vinsv as SV
+            cases = [(no, f"t {SV.t_text(t_ms)}", pt) for no, t_ms, pt in SV.ID11_CASES if no >= 7]
+        except Exception:  # noqa: BLE001
+            cases = []
+        done = {r[2] for r in self._tid_rows}
+        extra = [["", "Test ID 11", no, cond, pt, "未執行", "N/A", T.ID11_NA_NOTE, ""]
+                 for no, cond, pt in cases if no not in done]
+        self._tid_write(extra)
 
     def _nvme_kick(self, seq, phase, delay_s):
         """上電事件：開背景執行緒做「等 settle → rescan → 判定」。沒啟用 → 什麼都不做（不連線、不 import paramiko）。"""
@@ -360,10 +452,20 @@ class Capture:
             self._nvme_kick(seq, self.ARB_PHASE.get(c["arb"]["chans"][0].get("tpl"), "ARB 結束後"),
                             dur + (self._nv.n["settle_s"] if self._nv else 0.0))
         prog("waiting", msg="已 arm（輔 → 主），等觸發" + (f"（ARB {self._arb_txt}）" if arb_info else ""))
+        forced = False
         if not wait_trig(ms, tmo, self.stop_evt):
-            raise TriggerTimeout(f"等主觸發逾時 {tmo:g} s" + ("（ARB 跑完主都沒觸發）" if arb_info else ""))
+            if not (arb_info and c.get("force_on_miss", True)):
+                raise TriggerTimeout(f"等主觸發逾時 {tmo:g} s" + ("（ARB 跑完主都沒觸發）" if arb_info else ""))
+            self.log(f"⚠ 第 {seq} 次：ARB 跑完 {tmo:g} s 內主沒觸發（{self._arb_txt}）→ 強制擷取（FRTR）並存波形")
+            prog("waiting", msg="沒觸發 → 強制擷取")
+            if not self._force(ms):
+                raise TriggerTimeout(f"等主觸發逾時 {tmo:g} s，強制擷取（FRTR）也沒完成")
+            forced = True
+        self._trig_how = "未觸發 → 強制擷取" if forced else "主觸發"
         t_trig = _dt.datetime.now()
-        s_ok = wait_trig(ss, SLAVE_WAIT_S, self.stop_evt)
+        s_ok = wait_trig(ss, 0.5 if forced else SLAVE_WAIT_S, self.stop_evt)
+        if not s_ok and forced:
+            s_ok = self._force(ss, SLAVE_WAIT_S)
         if not s_ok:
             self.log(f"⚠ 第 {seq} 次：主已觸發但輔 {SLAVE_WAIT_S:g} s 內沒觸發（檢查 主 AUX OUT → 輔 EXT BNC、輔有沒有 arm）")
         prog("reading", last=t_trig.strftime("%H:%M:%S"))
@@ -481,10 +583,14 @@ class Capture:
             json.dump(info, f, ensure_ascii=False, indent=1)
         files.append(p)
         self._summary(seq, t_trig, s_ok, folder, sq_rows, verdict, pm_rows, len(files), waves)
+        self._tid_row(seq, self._trig_how, folder)
         self._gap_note = ""
+        if forced and c.get("autoscale_on_miss", True):
+            self._autoscale(seq)
         self.log(f"✓ 第 {seq}{'' if n_tot <= 0 else f'/{n_tot}'} 次 {t_trig:%H:%M:%S}：存 {len(files)} 個檔 → {folder}"
-                 + ("" if s_ok else "（輔未觸發）") + f"；{dtx}" + (f"時序 {verdict}" if verdict else ""))
-        return {"seq": seq, "N": n_tot, "time": t_trig.strftime("%H:%M:%S"), "folder": folder, "files": files,
+                 + ("" if s_ok else "（輔未觸發）") + ("（未觸發 → 強制擷取）" if forced else "") + f"；{dtx}"
+                 + (f"時序 {verdict}" if verdict else ""))
+        return {"forced": forced, "seq": seq, "N": n_tot, "time": t_trig.strftime("%H:%M:%S"), "folder": folder, "files": files,
                 "stack": out, "pngs": {ss.model: sp, ms.model: mp}, "waves": waves, "seq_rows": sq_rows,
                 "verdict": verdict, "pm_rows": pm_rows, "noise_rows": nz_rows, "slave_ok": s_ok, "direction": SQ.direction_of(sq_rows),
                 "nvme": getattr(self, "_nvme_last", None)}
@@ -501,14 +607,14 @@ class Capture:
             if (self.cfg.get("noise") or {}).get("on") else []
         if self._sum_cols is None:
             nvme_cols = self._nvme_col_names()
-            self._sum_cols = ["序號", "觸發時間", "方向", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
+            self._sum_cols = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
                 list(SPEC_CSV) + \
                 (["ARB 通道", "ARB 範本", "ARB 掃描值", "ARB 參數"] if self._arb_on() else []) + nvme_cols + rail_cols + nz_cols + pm_cols
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 csv.writer(f).writerow(self._sum_cols)
             self._flush_pending()
         d = {"序號": seq, "觸發時間": t_trig.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], "輔觸發": "Y" if s_ok else "N",
-             "方向": SQ.DIR_TXT.get(SQ.direction_of(sq_rows), ""), "時序判定": verdict, "順序": SQ.sequence_text(sq_rows),
+             "方向": SQ.DIR_TXT.get(SQ.direction_of(sq_rows), ""), "觸發方式": self._trig_how, "時序判定": verdict, "順序": SQ.sequence_text(sq_rows),
              "檔案數": nfiles, "資料夾": os.path.basename(folder), "備註": self._gap_note}
         for x in sq_rows:
             d[f"{x['role']}{x['name']} 延遲 ms"] = "" if x.get("delay") is None else f"{x['delay'] * 1e3:.4f}"
@@ -567,7 +673,7 @@ class Capture:
     def _summary_miss(self, seq, msg):
         """ARB 跑完主沒觸發：summary 一列（沒有檔案）。欄位還沒定（第一次就沒觸發）→ 先暫存，等第一個有資料的一列一起寫"""
         d = {"序號": seq, "觸發時間": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], "方向": "未觸發",
-             "輔觸發": "N", "時序判定": "", "檔案數": 0, "備註": (msg + "；" + self._gap_note).strip("；")}
+             "觸發方式": "未觸發（沒存波形）", "輔觸發": "N", "時序判定": "", "檔案數": 0, "備註": (msg + "；" + self._gap_note).strip("；")}
         d.update(self._arb_cols())
         d.update(self._spec_cols(None, [], []))
         if self._arb_on():
@@ -587,7 +693,7 @@ class Capture:
                 return
             nvme_cols = self._nvme_col_names()
             nz_cols = list(NZ.NOISE_CSV) if (self.cfg.get("noise") or {}).get("on") else []
-            self._sum_cols = ["序號", "觸發時間", "方向", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
+            self._sum_cols = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
                 list(SPEC_CSV) + ["ARB 通道", "ARB 範本", "ARB 掃描值", "ARB 參數"] + nvme_cols + nz_cols
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 csv.writer(f).writerow(self._sum_cols)
