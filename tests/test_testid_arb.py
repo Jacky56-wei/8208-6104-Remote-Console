@@ -133,7 +133,8 @@ class ForcedCaptureTest(unittest.TestCase):
                    arb={"chans": [{"ch": 3, "label": "VIN 12V", "tpl": tpl, "p": p, "keep_v": 12.0}], "sweep_mode": "each",
                         "nsweep": n, "end": "off"})
         logs = []
-        cap = Capture(links, cfg, log=logs.append, psu=psu)
+        self._ev = []
+        cap = Capture(links, cfg, log=logs.append, psu=psu, emit=lambda k, d: self._ev.append((k, d)))
         cap.start()
         cap.th.join(timeout=120)
         self.assertFalse(cap.running, "擷取沒結束")
@@ -161,6 +162,12 @@ class ForcedCaptureTest(unittest.TestCase):
         # 波形有存（強制擷取）
         self.assertEqual(len(glob.glob(os.path.join(cap.run_dir, "000*_*", "*_輔_6104B_C1_VIN.csv"))), 2)
         self.assertTrue(any("Auto scale" in x for x in logs), logs[-5:])
+        # Auto scale 調完讀回 V/div → emit("vdiv") 帶回 GUI ③ 通道表
+        vd = [d for k, d in self._ev if k == "vdiv"]
+        self.assertTrue(vd and {d["model"] for d in vd} == {"8208HD", "6104B"})
+        c1 = [r for d in vd if d["model"] == "6104B" for r in d["rows"] if r["ch"] == 1]
+        from u2core.scopescale import best_vdiv
+        self.assertEqual(c1[-1]["vdiv"], best_vdiv(14.4)[0])
         self.assertTrue(any("FRTR" in x for x in logs))
 
     def test_force_off_keeps_old_behavior(self):

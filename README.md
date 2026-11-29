@@ -2,6 +2,25 @@
 
 ## 更新紀錄
 
+## 0.003 觸發中、N6705 輸出中顯示流水燈條（2026-11-29 使用者：「Trigger 中 可以UI 秀bar lighting 流水燈」「6705 輸出時也要有bar lighting indicator」）
+
+- 狀態列中間加兩條燈條（用 Autotest 共用元件 `u2core.breathbar.BreathBar`，跟 All in Test tool 同一條）：
+  - **觸發**：已 arm 等觸發、N6705 ARB 跑中 → 青色光帶由左往右流動；左邊文字跟著狀態（arm 中／等觸發／ARB 跑中，等觸發／讀波形／存檔／等認盤／待命）。斷線暫停灰、錯誤停止橘。
+  - **N6705 輸出**：每 0.5 s 讀一次各通道 `OUTP?`，任一通道 ON → 流動並標「ON CH3」；全部 OFF 淡灰；N6705 沒連線灰。
+- 放在原本的狀態列同一行，不多佔一列，版面高度不變（截圖座標不受影響）。
+- 檔案：`scope_wave_saver/gui.py`、`n6705.py`（`output_states`）；`tests/test_lightbar.py`（3 項）；操作手冊工具列表（新增 9、10）、`09_toolbar.png`、`01_overview.png` 與 PDF 更新。
+- 驗證：Linux Xvfb 1920×1080 示範模式 `python -m pytest tests` 82 passed；兩條燈條 `winfo_ismapped` = 1、629×10 px；示範模式跑 Test ID 11 ARB，觸發燈條依序「arm 中 → ARB 跑中，等觸發 → 讀波形／存檔 → 待命」，N6705 燈條在輸出期間「ON CH3」流動、結束「全部 OFF」。**實機 N6705 `OUTP? (@n)` 回應格式未驗證。**
+
+## 0.002 V/div 讀回／寫入（2026-11-29 使用者：「Auto scale 調出來的 V/div 弄一個讀回儀器設定跟寫入儀器」）
+
+- **③ 通道表的 V/div、Offset 改成可編輯**（原本是寫死的示意文字），初值 = Auto scale 會設的值（`u2core.scopescale.best_vdiv`）。
+- **③ 新增「⤓ 讀回 V/div」「⤒ 寫入 V/div」**（取代沒接功能的「⤒ 寫入 bus name」「⤓ 讀回」）：只讀／只寫每個通道的 V/div、Offset，寫完讀回比對，不一致列在狀態結果；電流通道（IBUS）走 VBS `VerScale`／`VerOffset`。對象跟工具列「兩台／主／輔」一樣。
+- **Auto scale 做完自動讀回**：連線後的 Auto scale、⑧ ARB 強制擷取後的 Auto scale，調完都讀回 V/div、Offset 填進 ③ 表（capture 新增 `emit("vdiv")`）。
+- 工具列 **⤒ 寫入儀器設定／⤓ 讀回儀器設定** 也帶 V/div、Offset（原本讀回有讀但沒填回畫面、寫入沒送）；寫 V/div 後「重連後重新套用」的設定一起更新。
+- 示範模式：`SimScope` 記住寫入的 V/div、Offset 並可讀回；連線 Auto scale 在示範模式也真的送到模擬示波器。
+- 檔案：`scope_wave_saver/settings.py`（`read_vdiv`、`write_vdiv`）、`gui.py`、`capture.py`、`lecroy.py`；刪除不再使用的 `demo_scale.py`；新增 `tests/test_vdiv_rw.py`（3 項）、`tests/test_testid_arb.py` 加 Auto scale 讀回檢查；操作手冊 5.4、圖 5-16（`05_channels_p.png`）、工具列表與 PDF 更新。
+- 驗證：Linux Xvfb 1920×1080 示範模式 `python -m pytest tests` 79 passed；GUI 量測兩顆按鈕與 ③ 兩個分頁的 V/div、Offset 欄 `winfo_ismapped` = 1、高度 29 px；示範模式連線後表格自動填入 Auto scale 結果（CORE 0.2 V/div、−0.42 V），改值 → 寫入 → 讀回一致，填非數字會擋下並標失敗。**實機（兩台示波器的 `VOLT_DIV?`／`OFFSET?`、IBUS 的 VBS 讀寫）未驗證。**
+
 ## 0.001 ARB 只做 Test ID 3／5／10／11／12、沒觸發也存波形＋Auto scale、拿掉不需要的 UI（2026-11-29 使用者：「這個 Ui tool 定義給 3/5/10/11/12 用即可」「沒觸發也可存波形 +auto scale」「左下角記錄視窗可刪除 沒必要UI 呈現都可以刪除」）
 
 - **⑧ ARB 改成五個 Test ID 按鈕**（取代 Ramp／Brownout margin／Instant ON-OFF-ON 三個範本按鈕；舊範本仍留在 `arbtpl.py`，`--arb-tpl RAMP` 等還能用）。波形直接呼叫 Autotest_tool `u2core.vinsv`／`resetprofile`，與 All in Test tool 同一套定義；每個 case 一次 ARB＝一次擷取：
@@ -345,7 +364,7 @@ REM 或：run.bat --real
 py -3 -m unittest discover -s tests
 ```
 
-目前 76 項（含 `test_testid_arb.py`：Test ID 3／5／10／11／12 case 數與波形同 `u2core.vinsv`、沒觸發強制擷取＋Auto scale、Test ID 11 case 7–10 N/A；`test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
+目前 82 項（含 `test_lightbar.py`：N6705 各通道輸出狀態、觸發燈條流動時機；`test_vdiv_rw.py`：V/div、Offset 讀回／寫入、Auto scale 結果讀回；`test_testid_arb.py`：Test ID 3／5／10／11／12 case 數與波形同 `u2core.vinsv`、沒觸發強制擷取＋Auto scale、Test ID 11 case 7–10 N/A；`test_tkfit.py`：表格欄寬自動依內容、說明文字跟框寬換行、圖表底／頂留固定像素），涵蓋規格判比、版面遷移、NVMe 示範連線列、輔機訊號列序（VIN、VBUS、IBUS、BUSPG 在前），自動認盤的判定邏輯（OK／掉盤／降速／降寬／SMART、基準與預期值、輪詢與重試、SSH 失敗、示範情境、一行摘要、remove／smart 指令），以及突波／雜訊的量測數學（Vss、過衝／欠衝、漣波 Vpp／RMS、頻寬限制、前／後段窗口、無穩態原因）、限值優先順序與判定、設計表選填欄位、⑨ 整合與 CSV 欄位。
 
 ## 打包成 exe（Windows）
 
@@ -382,7 +401,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── link.py                        每台儀器一把鎖、心跳、USB 自動重連
 │   ├── n6705.py                       N6705 ARB 下載／啟動／安全中止與 SimN6705
 │   ├── arbtpl.py                      Test ID 3／5／10／11／12 ARB（u2core.vinsv）＋舊的三種參數式範本
-│   ├── settings.py                    讀回／寫入觸發、時基、通道、P、主從同步
+│   ├── settings.py                    讀回／寫入觸發、時基、通道（含 V/div、Offset）、P、主從同步；read_vdiv／write_vdiv
 │   ├── busname.py                     通道 Alias／Label
 │   ├── rails.py                       通道名、標稱、SIGNAL_ORDER 列序
 │   ├── sequencing.py                  上／下電時序、slew、Δt、PASS／FAIL
@@ -393,7 +412,6 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── nvmehost.py                    選用 Linux SSH NVMe rescan、認碟、SMART 讀取
 │   ├── nvmecheck.py                   上電後自動 rescan：判定（OK／掉盤／降速／降寬）、重試、背景執行
 │   ├── demo_screens.py                示範用示波器示意圖
-│   ├── demo_scale.py                  示範畫面縮放輔助
 │   ├── assets/                        示範 PLACEHOLDER 實圖
 │   │   ├── placeholder_8208HD.png
 │   │   └── placeholder_6104B.png
@@ -409,7 +427,9 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 │   ├── test_slave_first.py            輔機訊號列序
 │   ├── test_noise.py                  突波／雜訊量測數學、限值、判定、⑨ 整合
 │   ├── test_nvmecheck.py              自動認盤判定、輪詢／重試、示範情境
-│   └── test_testid_arb.py             Test ID 3／5／10／11／12 波形、沒觸發強制擷取＋Auto scale、TestID_結果.csv
+│   ├── test_testid_arb.py             Test ID 3／5／10／11／12 波形、沒觸發強制擷取＋Auto scale、TestID_結果.csv
+│   ├── test_vdiv_rw.py                V/div、Offset 讀回／寫入（settings.read_vdiv／write_vdiv）
+│   └── test_lightbar.py               N6705 輸出狀態（output_states）、觸發燈條流動時機
 ├── docs/                              文件
 │   ├── 操作手冊.md                    圖文版操作手冊（繁體中文，給測試人員）
 │   ├── 操作手冊.pdf                   同上的 PDF（含圖與中文字型）
@@ -448,9 +468,9 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
   - **slew／Δt 正式上下限**（⑦ 由使用者自填；設計參考只記錄 soft-start／RSTn typ，不計入總判定）
 - [ ] **突波／雜訊預設限值待確認**：目前用「過衝 ≤ 5 %、欠衝 ≤ 5 %、漣波 Vpp ≤ 2 %」（佔 Vss）的工程預設，**不是正式規格**；請依實際規格改 ⑩，或在設計表 JSON 加 `ovs_pct`／`uns_pct`／`ripple_pct`／`ripple_mv`。確認前預設限值的判定不計入 ⑨ 總判定。
 - [ ] **突波／雜訊實機驗證**：目前只用示範波形驗證。實機要確認取樣點數／時基夠不夠（高頻漣波會偏低）、示波器頻寬限制設定與 ⑩ 數位低通是否一致、探棒（彈簧接地）量到的雜訊，以及穩態窗口（等待時間、容許帶）在真實上電波形上抓得對。
-- [ ] **Test ID 3／5／10／11／12 實機驗證**（只在示範模式跑過）：N6705 下載 RAMP／STA／User Defined 的實際波形、Test ID 11 前段 0 V 與 2 s OFF、Test ID 12 cycle 點數；兩台示波器 `FRTR` 強制擷取（輔是否會跟、要不要另外送）、強制擷取後 Auto scale 的 V/div；時基要涵蓋 ARB 事件（Test ID 3 最長 5 s ramp、Test ID 12 3 s hold）。
+- [ ] **Test ID 3／5／10／11／12 實機驗證**（只在示範模式跑過）：N6705 下載 RAMP／STA／User Defined 的實際波形、Test ID 11 前段 0 V 與 2 s OFF、Test ID 12 cycle 點數；兩台示波器 `FRTR` 強制擷取（輔是否會跟、要不要另外送）、強制擷取後 Auto scale 的 V/div（現在可用 ③「⤓ 讀回 V/div」看、「⤒ 寫入 V/div」改）；時基要涵蓋 ARB 事件（Test ID 3 最長 5 s ramp、Test ID 12 3 s hold）。
 - [ ] **Test ID 11 case 7–10**：需要 DUT UART 下「CAP test」（127 s 級），本工具沒有 DUT UART，結果表列 N/A；要做就加 UART 連線，或改在 All in Test tool 跑。
-- [ ] **Test ID 5 階梯門檻**：U.2 預設照 `resetprofile.PARAMS["U2"]`（Falling 12 → 4 V、Rising 0 → 9 V、0.5 V／階、20 ms／階：每階停留是工具預設，非規範值），實機要確認 RSTn H→L／L→H 有越過、每階時間夠 reset IC 反應。
+- [ ] **Test ID 5 階梯門檻（RSTn 門檻由使用者人工確認，2026-11-29）**：U.2 預設照 `resetprofile.PARAMS["U2"]`（Falling 12 → 4 V、Rising 0 → 9 V、0.5 V／階、20 ms／階：每階停留是工具預設，非規範值），實機要確認 RSTn H→L／L→H 有越過、每階時間夠 reset IC 反應。
 
 ## 參考（Autotest_tool／All in Test tool）
 

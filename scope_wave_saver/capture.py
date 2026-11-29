@@ -13,7 +13,8 @@
      → 等主觸發（逾時 = ARB 長度 + 1 s；沒觸發 = DUT 沒掉電 / 觸發條件沒成立）
        ● 2026-11-29 使用者：「沒觸發也可存波形 + auto scale」→ cfg["force_on_miss"]（預設開）：主送 FRTR 強制擷取
          （輔沒跟就也送 FRTR），一樣存波形、算時序／突波、summary「觸發方式」= 未觸發 → 強制擷取；
-         存完兩台依 cfg["autoscale"] 做 Auto scale（VIN 範圍 = 這組 ARB 最高電壓）。關掉 → 舊行為：summary 記「未觸發」、不存波形
+         存完兩台依 cfg["autoscale"] 做 Auto scale（VIN 範圍 = 這組 ARB 最高電壓），調完讀回 V/div、Offset → emit("vdiv")
+         帶回 GUI ③ 通道表。關掉 → 舊行為：summary 記「未觸發」、不存波形
      Test ID（SV3／5／10／11／12）：每個 case 一列寫到 TestID_結果.csv（Case | 條件 | Point | 觸發 | PC recognition | Notes）
      停止 / 錯誤 → N6705 安全中止（ABOR:TRAN → OUTP OFF，或維持最後電壓）
   7b. 突波／雜訊（noise.py：過衝、欠衝、漣波 Vpp，PC 算）→ 突波雜訊.csv／.png、summary.csv 欄位
@@ -338,13 +339,18 @@ class Capture:
             if not chans:
                 continue
             try:
-                if getattr(ln.dev, "sim", False):
-                    self.log(f"Auto scale（第 {seq} 次強制擷取後，{ln.model} {len(chans)} CH）：示範模式只記錄")
-                    continue
                 from u2core.scopescale import auto_scale_channels
-                ln.call(lambda d, chans=chans: auto_scale_channels(d.w, d.q, chans, verify=False))
-                self.log(f"Auto scale（第 {seq} 次強制擷取後）：{ln.model} {len(chans)} CH"
-                         + "；".join(f"C{x['ch']} {x['vmax']:g} V" for x in chans if x.get("vmax")))
+                from . import settings as ST
+                units = (self.cfg.get("units") or {}).get(ln.model) or {}
+
+                def job(d, chans=chans, units=units, model=ln.model):
+                    auto_scale_channels(d.w, d.q, chans, verify=False)      # 示範模式送到模擬示波器（記住數值、可讀回）
+                    return ST.read_vdiv(d.q, model, units)                  # 調完讀回 → GUI ③ 通道表
+                rows = ln.call(job)
+                self.log(f"Auto scale（第 {seq} 次強制擷取後）：{ln.model} {len(chans)} CH；讀回 "
+                         + "、".join(f"C{r['ch']} {r['vdiv']:g}/div" for r in rows
+                                    if r.get("vdiv") is not None and any(x["ch"] == r["ch"] for x in chans)))
+                self.emit("vdiv", {"model": ln.model, "rows": rows})
             except Disconnected:
                 raise
             except Exception as e:  # noqa: BLE001
