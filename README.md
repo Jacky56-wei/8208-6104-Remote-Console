@@ -1,4 +1,6 @@
-# 8208-6104 Remote Console（ScopeWaveSaver）
+# Dual Scope with Power Supply Remote（ScopeWaveSaver）
+
+> 2026-11-29 使用者：GitHub repo 由 `8208-6104-Remote-Console` 改名為 `Dual-Scope-with-Power-Supply-Remote`（雙示波器 8208HD＋6104B ＋ N6705 電源遠端控制）。舊網址 GitHub 會自動轉址。
 
 中控電腦上的雙示波器遠端工具：主 **Teledyne LeCroy WaveRunner 8208HD（MASTER，8 CH）** ＋ 輔 **HDO6104B（SLAVE，4 CH）**。
 設定觸發與 bus name、P1–P24 量測，連線後在背景自動對時、Auto scale，並把主 **Aux Out → 輔 EXT** 設成主從觸發（不用 10 MHz 同步）。兩台 **SCREEN_DUMP 實圖**上下無縫接合顯示，波形與量測存到中控電腦。
@@ -283,8 +285,8 @@ sequenceDiagram
 **最簡單：雙擊 `run.bat`**（第一次會建 `.venv` 並裝套件；`U2_TOOL_DIR` 預設 `D:\0.Project\Github_project\Autotest_tool`，可先 `set` 覆寫）。
 
 ```bat
-git clone https://github.com/Jacky56-wei/8208-6104-Remote-Console.git
-cd 8208-6104-Remote-Console
+git clone https://github.com/Jacky56-wei/Dual-Scope-with-Power-Supply-Remote.git
+cd Dual-Scope-with-Power-Supply-Remote
 py -3 -m pip install -r requirements.txt
 set U2_TOOL_DIR=D:\0.Project\Github_project\Autotest_tool
 py -3 -m scope_wave_saver.gui
