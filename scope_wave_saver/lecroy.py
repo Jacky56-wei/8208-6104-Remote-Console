@@ -572,6 +572,12 @@ class SimScope(LeCroyScope):
         c = cmd.strip().upper()
         if c == "STOP":
             self.mode = "STOP"
+        elif c in ("FRTR", "FORCE_TRIGGER"):              # 強制擷取：SINGLE 中 → 立刻擷取（有 ARB 就用 ARB 的波形，沒過門檻也一樣）
+            if self.mode == "SINGLE":
+                if self.model == "8208HD" or self.bus.cur is None:
+                    self.bus.fire()
+                else:
+                    self.mode, self.inr, self.t_trig = "STOP", 1, time.time()
         elif c.startswith("TRIG_MODE") or c.startswith("TRMD"):
             self.mode = c.split()[-1]
             if self.mode == "SINGLE" and self.model == "8208HD":

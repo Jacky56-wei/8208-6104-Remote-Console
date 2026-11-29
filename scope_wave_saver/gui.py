@@ -118,7 +118,7 @@ class WaveSaverUI(tk.Tk):
     # ------------------------------------------------------------------ 版面
     def _build(self):
         try:
-            from u2core.ui import Tip, UnifiedBody, action_row
+            from u2core.ui import Tip, UnifiedBody
         except Exception as e:  # noqa: BLE001
             raise SystemExit(f"需要 All in Test tool 的 u2core（設 U2_TOOL_DIR）：{e}")
         self.Tip = Tip
@@ -131,14 +131,13 @@ class WaveSaverUI(tk.Tk):
         self.btn_stop.pack(side="left", padx=6)
         self.btn_arb = ttk.Button(bar, text="⚡ ARB＋擷取", width=12, command=self.start_arb_capture)
         self.btn_arb.pack(side="left", padx=(0, 6))
-        ttk.Button(bar, text="⟳ 實圖即時更新", width=13).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="📷 存上下實圖", width=13, command=lambda: self.do_save(data=False)).pack(side="left", padx=(0, 6))
         ttk.Separator(bar, orient="vertical").pack(side="left", fill="y", padx=4)
         ttk.Combobox(bar, textvariable=self._sv("io_target", "兩台"), values=["兩台", "主 8208HD", "輔 6104B"],
                      state="readonly", width=9).pack(side="left")
         ttk.Button(bar, text="⤓ 讀回儀器設定", width=14, command=self.read_settings).pack(side="left", padx=(4, 0))
         ttk.Button(bar, text="⤒ 寫入儀器設定", width=14, command=self.write_settings).pack(side="left", padx=(4, 6))
-        action_row(bar, self, omit=("save", "detail", "wiring", "report"), folder=lambda: None, export=lambda: None)
+        # 2026-11-29 使用者：「沒必要 UI 呈現都可以刪除」→ 拿掉沒接功能的「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」
         self.lb_v = tk.Label(bar, text="已同步", font=(self.fam, 15, "bold"), fg=PASS_C[0], bg=PASS_C[1], width=8)
         self.lb_v.pack(side="right")
         ttk.Label(bar, text="主 / 輔觸發", style="Muted.TLabel").pack(side="right", padx=4)
@@ -149,8 +148,6 @@ class WaveSaverUI(tk.Tk):
         self.lb_status.pack(side="right", fill="x", expand=True)
         if self.demo:
             ttk.Label(bar2, text="【示範模式 · 模擬示波器】", foreground="#9a6700").pack(side="left")
-        ttk.Label(bar2, text="　子視窗：點 ▾/▸ 收合，拖標題改順序，拖分隔條改大小，⧉ 獨立視窗",
-                  style="Muted.TLabel").pack(side="left")
 
         # 版型例外：不收進 v9 切換列（一次只看一個區塊）→ 維持左設定 / 右波形並排，觸發設定和兩台波形同時看得到
         from u2core import pagetpl
@@ -158,8 +155,8 @@ class WaveSaverUI(tk.Tk):
             _orig = pagetpl.install
             pagetpl.install = lambda b, _o=_orig: None if getattr(b, "_no_tpl", False) else _o(b)
             pagetpl._ws_patched = True
-        body = UnifiedBody(self, left_ratio=0.42, monitor=True, monitor_title="雙示波器 執行監看")
-        body._no_tpl = True
+        body = UnifiedBody(self, left_ratio=1125 / 1920, monitor=True, monitor_title="雙示波器 執行監看")
+        body._no_tpl = True      # left_ratio：11-29 拿掉長說明後左欄不再被內容撐寬 → 固定 1920 寬時左欄約 1125 px（同改版前）
         body.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         self.body = body
         try:
@@ -185,7 +182,7 @@ class WaveSaverUI(tk.Tk):
         self._save(self._left_card("save", "存檔（中控電腦）", 5))
         self._capture_card(self._left_card("cap", "連續擷取（觸發次數）", 6))
         self._seq_card(self._left_card("seq", "上電時序（PC 計算）", 7))
-        self._arb_card(self._left_card("arb", "N6705 ARB 啟動＋擷取（Ramp / Brownout margin / Instant ON-OFF-ON）", 8))
+        self._arb_card(self._left_card("arb", "N6705 ARB 啟動＋擷取（Test ID 3 / 5 / 10 / 11 / 12）", 8))
         self._spec_card(self._left_card("spec", "設計規格判比（實測 vs 電源設計表）", 9))
         self._noise_card(self._left_card("noise", "突波／雜訊量測（過衝、欠衝、漣波 Vpp；PC 計算）", 10))
         self._monitor(body)
@@ -230,7 +227,7 @@ class WaveSaverUI(tk.Tk):
             pass
 
     def _apply_fold(self, fold="", unfold=""):
-        """測試 / 截圖：強制收合或展開指定 key（逗號分隔：conn,trig,ch,pm,save,cap,seq,arb,spec,noise,shots,waves,seqv,specv,noisev,pmt,saved,log,nvme）。DUT 規格選擇列在最上方，不收進 fold。"""
+        """測試 / 截圖：強制收合或展開指定 key（逗號分隔：conn,trig,ch,pm,save,cap,seq,arb,spec,noise,shots,waves,seqv,specv,noisev,pmt,saved,nvme）。DUT 規格選擇列在最上方，不收進 fold。"""
         def keys(s):
             return [k.strip() for k in (s or "").split(",") if k.strip()]
         for k in keys(fold):
@@ -241,7 +238,7 @@ class WaveSaverUI(tk.Tk):
     def _set_fold(self, key, opened):
         # 時序監看卡 key 用 seqv，避免和左欄 ⑦ seq 撞名
         alias = {"timing": "seqv", "時序": "seqv", "合成": "waves", "合一": "waves",
-                 "實圖": "shots", "紀錄": "log", "畫面": "shots"}
+                 "實圖": "shots", "畫面": "shots"}
         key = alias.get(key, key)
         f = self.folds.get(key)
         if f is None:
@@ -343,7 +340,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Button(r, text="重新連線", style="U.Small.TButton",
                    command=self._linux_reconnect).pack(side="left", padx=8)
         ttk.Label(lf, textvariable=self.idn_var["Linux"], style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
-        ttk.Label(lf, text="與 ⑧ Linux NVMe rescan 同一組設定。", style="U.Muted.TLabel").pack(anchor="w")
         ttk.Button(w, text="關閉", command=w.destroy).pack(pady=10)
 
     def _linux_cfg(self):
@@ -479,10 +475,6 @@ class WaveSaverUI(tk.Tk):
         self._log_line(line)
 
     def _log_line(self, line):
-        t = getattr(self, "log_txt", None)
-        if t is not None:
-            t.insert("end", line + "\n")
-            t.see("end")
         try:
             d = os.path.join(os.path.expanduser("~"), "Desktop", "scope waveform")
             os.makedirs(d, exist_ok=True)
@@ -498,8 +490,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(top, text="MASTER（主）").pack(side="left")
         cb = ttk.Combobox(top, textvariable=self.master_model, values=["8208HD", "6104B"], state="readonly", width=8)
         cb.pack(side="left", padx=(4, 10))
-        ttk.Label(top, text="→ SLAVE（輔）6104B　可配對：8208HD＋6104B、8208HD＋8208HD、6104B＋6104B",
-                  style="U.Muted.TLabel").pack(side="left")
         g = ttk.Frame(f, padding=(0, 6, 0, 2))
         g.pack(fill="x")
         ttk.Label(g, text="觸發通道", style="Trig.TLabel").grid(row=0, column=0, sticky="w")
@@ -539,8 +529,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Button(bf, text="⤒ 套用觸發到兩台", style="Primary.TButton", command=self.write_settings).pack(side="left")
         ttk.Button(bf, text="▶ SINGLE（輔先 arm，主再 arm）", command=lambda: self.start_capture(count=1)).pack(side="left", padx=6)
         ttk.Button(bf, text="⤓ 讀回示波器目前觸發", style="U.Small.TButton").pack(side="left")
-        ttk.Label(bf, text="預設主 C8 RSTn；斜率跟 ⑧ 範本走（可改）　輔仍走 Aux Out → EXT",
-                  style="U.Muted.TLabel").pack(side="left", padx=8)
         # 主 / 輔同步固定在背景做（主 8208HD AUX OUT ──BNC── 輔 6104B EXT；EX10、0.5 V、↑；輔時基跟主），UI 不顯示
         self._bv("sync_on", True)
         self._bv("align", True)
@@ -559,6 +547,9 @@ class WaveSaverUI(tk.Tk):
         self._note()
 
     def _slope_for_tpl(self, tpl):
+        from .arbtpl import TID_SLOPE
+        if tpl in TID_SLOPE:
+            return TID_SLOPE[tpl]
         return "POS" if tpl == "RAMP" else "NEG" if tpl in ("BROWNOUT", "ONOFFON") else None
 
     def _sync_trig_from_tpl(self, force=False):
@@ -614,8 +605,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Button(top, text="預設（每 CH MAX / MIN）", style="U.Small.TButton").pack(side="left")
         ttk.Button(top, text="⤒ 寫入示波器", style="U.Small.TButton").pack(side="left", padx=4)
         ttk.Button(top, text="⤓ 讀回示波器", style="U.Small.TButton").pack(side="left")
-        ttk.Label(top, text="  上限（datasheet）8208HD：P1–P12、F1–F12｜6104B：P1–P8、F1–F8；超過 / 不支援 → PC 計算，不送示波器",
-                  style="U.Muted.TLabel").pack(side="left")
         nb = ttk.Notebook(f)
         nb.pack(fill="x", pady=(4, 0))
         for m, role in ((SLAVE_DEF, "輔"), (MASTER_DEF, "主")):
@@ -681,9 +670,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(r3, text="畫面存檔").pack(side="left")
         self.v_save_note = tk.StringVar(self, value="")
         ttk.Label(r3, textvariable=self.v_save_note, foreground="#0958d9").pack(side="left", padx=6)
-        ttk.Label(f, text="每次一個資料夾：<前綴>_<日期時間>\\  主_8208HD_C1_CORE.trc / .csv、輔_6104B_C1_VIN.csv、主_8208HD.png、"
-                          "pmeas.csv、info.json（IDN、觸發、時基、bus name）",
-                  style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
 
     # ---- 右：執行監看（兩台示波器實圖同時看）
     def _right_card(self, key, title, default_open=True, weight=1.0):
@@ -703,7 +689,7 @@ class WaveSaverUI(tk.Tk):
             pass
         stack = SashStack(body.right, store=self.ui_store, group="right",
                           defaults={"shots": 3.2, "waves": 1.6, "seqv": 2.0, "specv": 1.6, "noisev": 1.8, "pmt": 1.0,
-                                    "saved": 0.8, "log": 1.1, "nvme": 1.0})
+                                    "saved": 0.8, "nvme": 1.0})
         stack.pack(fill="both", expand=True, padx=(6, 0))
         self.right_stack = stack
         self.mon_nb = None
@@ -745,10 +731,6 @@ class WaveSaverUI(tk.Tk):
         tb2.pack(fill="x")
         self.v_view = tk.StringVar(self, value="merge")
         ttk.Checkbutton(tb2, text="每通道分開排（stack）", variable=self._bv("stack", True), command=self._draw).pack(side="left")
-        _l = ttk.Label(tb2, text="只看：兩台讀回的波形資料（WAVEFORM? ALL）畫在同一時間軸，觸發 t = 0 對齊；存檔一律存上下實圖",
-                       style="U.Muted.TLabel", justify="left")
-        _l.pack(side="left", padx=8)
-        TF.autowrap(_l, pad=24, minimum=80, siblings=True)
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from matplotlib.figure import Figure
         self.fig = Figure(figsize=(11, 8.5), dpi=96, facecolor="#FFFFFF")
@@ -778,10 +760,7 @@ class WaveSaverUI(tk.Tk):
         sf = self._right_card("saved", "存檔結果", default_open=False, weight=0.8)
         self.saved_txt = tk.Text(sf, font=("DejaVu Sans Mono", 9), height=8)
         self.saved_txt.pack(fill="both", expand=True)
-        # -- 紀錄（預設展開，可跟畫面一起看、拉分隔條改高度）
-        lg = self._right_card("log", "紀錄", default_open=True, weight=1.1)
-        self.log_txt = tk.Text(lg, bg="#0d1117", fg="#c9d1d9", font=("DejaVu Sans Mono", 9), height=8)
-        self.log_txt.pack(fill="both", expand=True)
+        # 2026-11-29 使用者：「記錄視窗可刪除」→ 不再有「紀錄」子視窗；紀錄只寫到 桌面\scope waveform\scope_wave_saver.log
         self._layout_shots()
 
     def _tab_changed(self, _e=None):
@@ -862,9 +841,6 @@ class WaveSaverUI(tk.Tk):
         self.pb.pack(side="left")
         self.v_prog = tk.StringVar(self, value="0 / 10　·　最後觸發 —　·　待命")
         ttk.Label(r2, textvariable=self.v_prog, font=(self.fam, 10, "bold"), foreground="#0958d9").pack(side="left", padx=8)
-        ttk.Label(f, text="每次：輔先 arm → 主再 arm（SINGLE）→ 等主觸發、輔跟著觸發 → 兩台 idle 才讀 → 存一組（序號資料夾 0001_時間\\、"
-                          "檔名 0001_…）＋ 同一個 summary.csv。斷線 → 暫停，重連後重做這一次（空檔寫紀錄 / summary 備註）",
-                  style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(4, 0))
 
     # ---- ⑦ 上 / 下電時序
     def _seq_card(self, f):
@@ -910,10 +886,6 @@ class WaveSaverUI(tk.Tk):
                 e.grid(row=rr, column=8 + j, padx=1)
                 if x["kind"] == "current":
                     e.configure(state="disabled")
-        ttk.Label(f, text="PC 用存下來的波形算（兩台同一條時間軸，t = 0 = 主觸發）：每條 rail 10 % / 90 % 穿越時間、上升 / 下降時間、"
-                          "slew rate（V/ms；電流 A/ms；下電為負）、順序、對參考 rail 的延遲；邏輯訊號用邏輯門檻；上電 / 下電各一組下限 / 上限（ms，對參考 rail），有填才判 PASS / FAIL。"
-                          "方向自動判斷 = 看波形頭尾是升還是降",
-                  style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(4, 0))
 
     def _rails_from_ui(self):
         out = []
@@ -1080,11 +1052,6 @@ class WaveSaverUI(tk.Tk):
 
     def _spec_card(self, f):
         """⑨ 可收合的判比表（選擇列已在最上方固定列）。"""
-        tip = ttk.Label(f, text="跟隨 Autotest_tool：機種＝電源設計表（u2core.powerprofile），"
-                                "數值是「設計值，非正式規格」。公開輸入（U.2 12V ±8%／M.2 3.3V ±5%）另列。"
-                                "缺 min／max 標「待填」，不臆造。選規格在最上方固定列。",
-                        style="U.Muted.TLabel", wraplength=780, justify="left")
-        tip.pack(anchor="w")
         self.v_spec_src = tk.StringVar(self, value="")
         ttk.Label(f, textvariable=self.v_spec_src, style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w")
         cols = ("ch", "nom", "rng", "meas", "ok")
@@ -1155,9 +1122,20 @@ class WaveSaverUI(tk.Tk):
             self.arb_ch_btns[3].configure(text=f"CH3　{lab}")
         for key, var, fallback in (("arb_RAMP_v1", "arb_RAMP_v1", f"{vin:g}"),
                                    ("arb_BROWNOUT_vn", "arb_BROWNOUT_vn", f"{vin:g}"),
-                                   ("arb_ONOFFON_von", "arb_ONOFFON_von", f"{vin:g}")):
+                                   ("arb_ONOFFON_von", "arb_ONOFFON_von", f"{vin:g}"),
+                                   ("arb_SV3_vin", "", ""), ("arb_SV5_vin", "", ""), ("arb_SV10_vin", "", ""),
+                                   ("arb_SV11_vin", "", ""), ("arb_SV12_vin", "", "")):
             if key in self.v:
                 self.v[key].set(f"{vin:g}")
+        # Test ID 5 階梯預設跟 DUT 規格換（同 Autotest u2core.resetprofile.PARAMS：U.2 12 → 4 V／0 → 9 V／0.5 V；M.2 3.3 → 2.3 V／0 → 3.3 V／0.1 V）
+        try:
+            from u2core import resetprofile as RP
+            rp = RP.PARAMS["M2" if vin < 6 else "U2"]
+            for k, src in (("v1", "Falling 結束 V"), ("rv1", "Rising 結束 V"), ("step", "粗步階")):
+                if f"arb_SV5_{k}" in self.v:
+                    self.v[f"arb_SV5_{k}"].set(rp[src])
+        except Exception:  # noqa: BLE001
+            pass
         # 通道表標稱
         for (m, i), lb in (getattr(self, "_vnom_lbl", {}) or {}).items():
             nm = self.v[f"nm_{m}_{i}"].get().strip() or NAMES[m][i]
@@ -1344,8 +1322,6 @@ class WaveSaverUI(tk.Tk):
                  font=(self.fam, 9), wraplength=760, padx=6, pady=2).pack(fill="x", pady=(4, 0))
         ttk.Checkbutton(f, text="預設限值（待確認）的 PASS／FAIL 也計入 ⑨ 規格總判定（預設不計；使用者或設計表的限值一律計）",
                         variable=self._bv("nz_incl", False), command=self._noise_changed).pack(anchor="w", pady=(2, 0))
-        ttk.Label(f, text="每條 rail 覆寫限值（空白 = 用上面的全域值或設計表 JSON 的 ovs_pct／uns_pct／ripple_pct／ripple_mv）",
-                  style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
         t = ttk.Frame(f)
         t.pack(fill="x")
         for j, h in enumerate(("rail", "過衝 %", "欠衝 %", "漣波 Vpp %", "漣波 Vpp mV")):
@@ -1355,9 +1331,6 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(t, text=nm, font=(self.fam, 9, "bold")).grid(row=k + 1, column=0, sticky="w", padx=2)
             for j, key in enumerate(("ovs", "uns", "rip", "mv")):
                 ttk.Entry(t, textvariable=self._sv(f"nz_{key}_{k}", ""), width=8).grid(row=k + 1, column=j + 1, padx=1)
-        ttk.Label(f, text="PC 用存下來的波形算，不佔示波器 P1–P12／P1–P8。穩態 = 後段（或下電時的前段）窗口的中位數；過衝／欠衝 = 最後一次到達穩態之後的最高／最低點對 Vss；"
-                          "漣波 = 窗口內去掉線性漂移後的 Vpp（另有 RMS）。RSTn／BUSPG 不量；IBUS（電流）只記錄不判。頻寬限制 = 數位低通（移動平均）。",
-                  style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(4, 0))
         for k in ("nz_settle", "nz_bw", "nz_band", "nz_ovs", "nz_uns", "nz_rip") + tuple(
                 f"nz_{a}_{i}" for i in range(len(self._nz_rail_names)) for a in ("ovs", "uns", "rip", "mv")):
             self.v[k].trace_add("write", lambda *_: self._noise_changed())
@@ -1770,10 +1743,13 @@ class WaveSaverUI(tk.Tk):
     # ---- ⑧ N6705 ARB（參數式範本，不用編點）
     ARB_CH_LABEL = {1: "CH1", 2: "CH2", 3: "VIN 12V", 4: "CH4"}   # 預設標籤；CH3 = DUT VIN（同 Autotest_tool）
     ARB_MAIN_CH, ARB_ADV_CH = (1, 3), (2, 4)
+    # 2026-11-29 使用者：「這個 UI tool 定義給 3/5/10/11/12 用即可」→ 範本按鈕只留這五個 Test ID（波形同 Autotest u2core.vinsv）
     ARB_TPL_BTNS = (
-        ("RAMP", "Ramp", "上升 / 下降", "▲", "#1a7f37"),
-        ("BROWNOUT", "Brownout margin", "掉電壓", "▼", "#bc4c00"),
-        ("ONOFFON", "Instant ON-OFF-ON", "瞬間開關", "⚡", "#0550ae"),
+        ("SV3", "Test ID 3", "Voltage ramp", "▲", "#1a7f37"),
+        ("SV5", "Test ID 5", "Reset IC 階梯", "▤", "#8250df"),
+        ("SV10", "Test ID 10", "Voltage margin", "≡", "#0969da"),
+        ("SV11", "Test ID 11", "Instant ON/OFF", "⚡", "#0550ae"),
+        ("SV12", "Test ID 12", "Brownout", "▼", "#bc4c00"),
     )
 
     def _arb_card(self, f):
@@ -1783,7 +1759,7 @@ class WaveSaverUI(tk.Tk):
         from matplotlib.figure import Figure
         self._T = T
         self._sv("arb_ch", "3")
-        self._sv("arb_tpl", "RAMP")
+        self._sv("arb_tpl", "SV3")
         self._arb_lb_by_ch = dict(self.ARB_CH_LABEL)
         self._sv("arb_lb", self._arb_lb_by_ch[3])
         for key, *_r in T.TEMPLATES:
@@ -1801,16 +1777,14 @@ class WaveSaverUI(tk.Tk):
             self._arb_mk_ch_btn(self.arb_ch_main, ch, sub)
         ttk.Label(chrow, text="　標籤").pack(side="left", padx=(12, 0))
         ttk.Entry(chrow, textvariable=self.v["arb_lb"], width=12).pack(side="left", padx=4)
-        ttk.Label(chrow, text="（範本通用，一次只跑這一個通道；其他通道不動）",
-                  style="U.Muted.TLabel").pack(side="left", padx=6)
         # -- 共用範本按鈕
         bf = ttk.Frame(f)
         bf.pack(fill="x", pady=(8, 2))
         self.arb_tpl_btns = {}
         for key, title, sub, icon, col in self.ARB_TPL_BTNS:
             b = tk.Button(bf, text=f"{icon}  {title}\n{sub}", justify="center",
-                          font=(self.fam, 11, "bold"), width=18, height=2, cursor="hand2",
-                          wraplength=160, bd=3, relief="raised",
+                          font=(self.fam, 11, "bold"), width=14, height=2, cursor="hand2",
+                          wraplength=150, bd=3, relief="raised",
                           command=lambda key=key: self._pick_tpl(key))
             b.pack(side="left", padx=4, pady=2, fill="x", expand=True)
             b._sel_color = col
@@ -1827,7 +1801,6 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(adv_row, text="也可選", style="U.Muted.TLabel").pack(side="left", padx=(0, 6))
         for ch, sub in ((2, "CH2"), (4, "CH4")):
             self._arb_mk_ch_btn(adv_row, ch, sub)
-        ttk.Label(adv_row, text="（仍是同一套範本，一次只跑一個通道）", style="U.Muted.TLabel").pack(side="left", padx=8)
         adv_btn = ttk.Button(f, text="▸ 進階：也可選 CH2 / CH4", style="U.Small.TButton")
 
         def _tog_adv():
@@ -1842,8 +1815,9 @@ class WaveSaverUI(tk.Tk):
         r = ttk.Frame(f)
         r.pack(fill="x", pady=(6, 0))
         ttk.Label(r, text="掃描").pack(side="left")
-        ttk.Combobox(r, textvariable=self._sv("arb_sweep", "每次擷取換下一個值"), values=["每次擷取換下一個值", "全部放在同一個 ARB"],
-                     state="readonly", width=17).pack(side="left", padx=4)
+        self.cb_arb_sweep = ttk.Combobox(r, textvariable=self._sv("arb_sweep", "每次擷取換下一個值"),
+                                         values=["每次擷取換下一個值", "全部放在同一個 ARB"], state="readonly", width=17)
+        self.cb_arb_sweep.pack(side="left", padx=4)
         ttk.Label(r, text="循環").pack(side="left", padx=(8, 0))
         ttk.Spinbox(r, textvariable=self._sv("arb_loops", "1"), from_=0, to=10000, width=5,
                     command=self._arb_changed).pack(side="left", padx=4)
@@ -1853,10 +1827,23 @@ class WaveSaverUI(tk.Tk):
                      width=11).pack(side="left", padx=4)
         self.v["arb_sweep"].trace_add("write", lambda *_: self._arb_changed())
         self.v["arb_loops"].trace_add("write", lambda *_: self._arb_changed())
+        rf = ttk.Frame(f)
+        rf.pack(fill="x", pady=(4, 0))
+        cbf = ttk.Checkbutton(rf, text="沒觸發也存波形（強制擷取）＋ Auto scale", variable=self._bv("arb_force", True))
+        cbf.pack(side="left")
+        if getattr(self, "Tip", None):
+            self.Tip(cbf, "ARB 跑完主（C8 RSTn）沒觸發 → 主送 FRTR 強制擷取（輔沒跟也送），一樣存波形、算時序／突波，"
+                          "summary「觸發方式」= 未觸發 → 強制擷取；存完兩台 Auto scale（VIN 範圍 = 這組 ARB 最高電壓）。"
+                          "強制擷取存的是當下示波器畫面那一段：時基要涵蓋 ARB 事件。取消勾選 = 只記「未觸發」、不存波形")
         r2 = ttk.Frame(f)
         r2.pack(fill="x", pady=(6, 0))
-        ttk.Button(r2, text="⚡ ARB 啟動＋擷取", style="Start.TButton", width=16,
-                   command=self.start_arb_capture).pack(side="left")
+        b_go = ttk.Button(r2, text="⚡ ARB 啟動＋擷取", style="Start.TButton", width=16, command=self.start_arb_capture)
+        b_go.pack(side="left")
+        if getattr(self, "Tip", None):
+            self.Tip(b_go, "流程：輔 arm → 主 arm（預設 C8 RSTn）→ 下載這個 case 的 ARB 到選中的 N6705 通道（一次只用這一個通道）"
+                           "→ OUTP ON → *TRG → 等主觸發 → 讀 / 存。每個 case 一次 ARB（⇄ 欄位用 / 分隔，逐 case 跑），"
+                           "每個 case 一列寫進 TestID_結果.csv（PC recognition = 上電後自動 rescan 認盤）。"
+                           "沒觸發 → 強制擷取存波形＋Auto scale。Test ID 11 case 7–10 需 DUT UART 下 CAP test，本工具不跑（結果表 N/A）。")
         ttk.Button(r2, text="⛔ N6705 安全中止", style="Stop.TButton", width=16,
                    command=self.psu_abort).pack(side="left", padx=6)
         self.v_arb_sum = tk.StringVar(self, value="")
@@ -1866,15 +1853,10 @@ class WaveSaverUI(tk.Tk):
         self.fig_arb = Figure(figsize=(8.2, 1.7), dpi=96, facecolor="#FFFFFF")
         self.cv_arb = FigureCanvasTkAgg(self.fig_arb, f)
         self.cv_arb.get_tk_widget().pack(fill="x", pady=(4, 0))
-        ttk.Label(f, text="流程：輔 arm → 主 arm（預設 C8 RSTn）→ 下載 ARB 到選中的那一個 N6705 通道 → OUTP ON → *TRG → 等主觸發 → 讀 / 存；"
-                          "同時用 ⑦ 的上 / 下電時序算每條 rail 的 10↔90 % 時間、slew rate、對參考的 Δt，寫入時序 CSV ＋ summary。"
-                          "ARB 跑完主沒觸發（RSTn 沒跳，例淺 Brownout）→ summary 記「未觸發」。"
-                          "掃描用 / 分隔（-10%/-20%/-50%、1ms/2ms/5ms）。",
-                  style="U.Muted.TLabel", wraplength=780, justify="left").pack(anchor="w", pady=(4, 0))
         self._nvme_block(f)
         self._arb_job = None
         self.after(400, self._arb_preview)
-        self.after(450, lambda: (self._style_tpl_btns(), self._style_ch_btns(), self._sync_trig_from_tpl()))
+        self.after(450, lambda: (self._style_tpl_btns(), self._style_ch_btns(), self._sync_trig_from_tpl(), self._arb_sweep_state()))
 
     def _arb_mk_ch_btn(self, parent, ch, title):
         b = tk.Button(parent, text=title, justify="center", font=(self.fam, 12, "bold"),
@@ -1908,7 +1890,19 @@ class WaveSaverUI(tk.Tk):
         self._sync_trig_from_tpl(force=True)
         self._arb_fields()
         self._style_tpl_btns()
+        self._arb_sweep_state()
         self._arb_changed()
+
+    def _arb_sweep_state(self):
+        """Test ID：一個 case 一次 ARB（逐 case）→ 掃描方式固定，選單停用"""
+        cb = getattr(self, "cb_arb_sweep", None)
+        if cb is None:
+            return
+        if self.v["arb_tpl"].get() in self._T.TESTIDS:
+            self.v["arb_sweep"].set("每次擷取換下一個值")
+            cb.configure(state="disabled")
+        else:
+            cb.configure(state="readonly")
 
     def _style_ch_btns(self):
         cur = self._arb_sel_ch()
@@ -2035,7 +2029,6 @@ class WaveSaverUI(tk.Tk):
         cb = ttk.Combobox(r2, textvariable=self._sv("nvme_expect", ""), width=10,
                           values=["", "Gen5 x4", "Gen4 x4", "Gen3 x4", "Gen4 x2", "Gen3 x2"])
         cb.pack(side="left", padx=4)
-        ttk.Label(r2, text="（空白 = 以第一次「認盤 OK」為基準；低於預期 = 降速／降寬）", style="U.Muted.TLabel").pack(side="left")
         r3 = ttk.Frame(lf)
         r3.pack(fill="x", pady=(4, 0))
         ttk.Checkbutton(r3, text="掉盤時停止連續擷取（保留波形；N6705 輸出維持不關）",
@@ -2091,8 +2084,6 @@ class WaveSaverUI(tk.Tk):
             return
         from . import nvmehost as NH
         pf = self._right_card("nvme", "NVMe 認碟", default_open=True, weight=1.0)
-        ttk.Label(pf, text="上電後自動 rescan（需勾選）或按 ↻ 立刻 rescan 後列出每顆 NVMe。示範模式為模擬資料。",
-                  style="U.Muted.TLabel").pack(anchor="w")
         cols = NH.COLS
         tbox, tv = TF.scrolled(pf, columns=cols, show="headings", height=8)
         for c in cols:
@@ -2183,7 +2174,7 @@ class WaveSaverUI(tk.Tk):
     def _select_mon_tab(self, hint):
         """展開對應的右欄子視窗（相容舊的分頁名稱）。"""
         mp = {"時序": "seqv", "NVMe": "nvme", "認碟": "nvme", "合成": "waves", "合一": "waves",
-              "實圖": "shots", "畫面": "shots", "紀錄": "log", "存檔": "saved", "突波": "noisev", "雜訊": "noisev", "P 量": "pmt", "量測": "pmt"}
+              "實圖": "shots", "畫面": "shots", "存檔": "saved", "突波": "noisev", "雜訊": "noisev", "P 量": "pmt", "量測": "pmt"}
         key = None
         for k, v in mp.items():
             if k in (hint or ""):
@@ -2216,8 +2207,8 @@ class WaveSaverUI(tk.Tk):
             return
         for i, (k, lbl, _d, u, sw) in enumerate(flds):
             r, c = divmod(i, 4)
-            ttk.Label(par, text=lbl + ("　⇄掃描" if sw else "")).grid(row=r * 2, column=c, sticky="w", padx=(0, 10))
-            e = ttk.Entry(par, textvariable=self.v[f"arb_{tpl}_{k}"], width=16 if sw else 9)
+            ttk.Label(par, text=lbl + (("　⇄逐 case" if tpl in T.TESTIDS else "　⇄掃描") if sw else "")).grid(row=r * 2, column=c, sticky="w", padx=(0, 10))
+            e = ttk.Entry(par, textvariable=self.v[f"arb_{tpl}_{k}"], width=30 if sw and len(_d) > 14 else 16 if sw else 9)
             e.grid(row=r * 2 + 1, column=c, sticky="w", padx=(0, 10), pady=(0, 4))
         for c in range(4):
             par.columnconfigure(c, weight=1)
@@ -2248,7 +2239,7 @@ class WaveSaverUI(tk.Tk):
             keep = float(c.dc_value)
         lb = self.v["arb_lb"].get().strip() or self.ARB_CH_LABEL.get(ch, f"CH{ch}")
         chans = [{"ch": ch, "label": lb, "tpl": tpl, "p": p, "keep_v": keep}]
-        mode = "each" if self.v["arb_sweep"].get().startswith("每次") else "all"
+        mode = "each" if (tpl in T.TESTIDS or self.v["arb_sweep"].get().startswith("每次")) else "all"
         return {"chans": chans, "sweep_mode": mode, "nsweep": ns,
                 "end": "keep" if self.v["arb_end"].get().startswith("維持") else "off"}
 
@@ -2286,12 +2277,15 @@ class WaveSaverUI(tk.Tk):
             try:
                 ns = T.n_sweep(tpl, p)
                 idxs = list(range(ns)) if each else [None]
+                if tpl in T.TESTIDS and len(idxs) > 6:          # case 很多（Test ID 3 = 26）→ 只畫前 3 個＋最後 3 個
+                    idxs = idxs[:3] + idxs[-3:]
                 for j, idx in enumerate(idxs):
                     c = T.build(tpl, p, ch=ch, idx=idx)
                     tt, vv = T.preview(c)
                     sw = T.sweep_label(tpl, p, idx) if idx is not None and ns > 1 else ""
                     ax.plot([x * 1e3 for x in tt], vv, lw=1.6 if j == 0 else 1.0, alpha=1.0 if j == 0 else 0.55,
-                            ls="-" if j == 0 else "--", color=cols[ch], label=f"CH{ch} {lb}" + (f"  {sw.split(' ')[-1]}" if sw else ""))
+                            ls="-" if j == 0 else "--", color=cols[ch],
+                            label=(f"CH{ch} {lb}" + (f"  {sw}" if sw else "")) if (len(idxs) <= 6 or j in (0, len(idxs) - 1)) else None)
                 c0 = T.build(tpl, p, ch=ch, idx=0 if each else None)
                 pts = len(AM.to_udef(c0)) if c0.shape == "UDEF" else None
                 sums.append(f"CH{ch} {T.TPL_NAME[tpl].split('（')[0]} · {AM.SHAPE_NAME.get(c0.shape, c0.shape)}"
@@ -2398,7 +2392,36 @@ class WaveSaverUI(tk.Tk):
                     fmt={k: self.v[f"fmt_{k}"].get() for k in ("png", "trc", "csv", "npz", "pm")}, pm=pm,
                     rails=self._rails_from_ui(), seq_on=self.v["seq_save"].get(), legend=self._legend(),
                     trig=trig, trig_text=self._trig_text(), nvme=nvme,
+                    force_on_miss=bool(self.v["arb_force"].get()) if "arb_force" in self.v else True,
+                    autoscale_on_miss=bool(self.v["arb_force"].get()) if "arb_force" in self.v else True,
+                    autoscale=self._autoscale_plan(),
                     noise=self._noise_cfg(), spec_compare=self._spec_csv, **o)
+
+    def _autoscale_plan(self):
+        """強制擷取後 Auto scale 的通道範圍：電壓通道用標稱（同連線後的 Auto scale），VIN／VBUS 用這組 ARB 的最高電壓"""
+        vtop = 0.0
+        try:
+            tpl, p = self._arb_params()
+            if tpl and tpl != "NONE":
+                vtop = float(self._T.vmax(tpl, p) or 0.0)
+        except Exception:  # noqa: BLE001
+            vtop = 0.0
+        plan = {}
+        for m in NCH:
+            rows = []
+            for i in range(NCH[m]):
+                if not self.v[f"en_{m}_{i}"].get():
+                    continue
+                nm = self.v[f"nm_{m}_{i}"].get().strip() or NAMES[m][i]
+                if nm in UNIT_A:
+                    continue
+                vn = self._rail_vnom(nm, VNOM.get(nm, 0))
+                if nm in ("VIN", "VBUS") and vtop > 0:
+                    vn = max(vtop, vn or 0)
+                if vn:
+                    rows.append({"ch": i + 1, "vmax": float(vn)})
+            plan[m] = rows
+        return plan
 
     def start_arb_capture(self, loops=None):
         """⚡ ARB＋擷取：兩台 arm → N6705 下載 / 啟動 ARB → 等觸發 → 讀 / 存（循環 N 次 × 掃描值）"""
@@ -2734,7 +2757,7 @@ def main(argv=None):
     ap.add_argument("--unfold", default="", help="（測試／截圖）強制展開的子視窗 key，逗號分隔")
     ap.add_argument("--capture", type=int, default=None, help="（測試）啟動後自動開始擷取 N 次（0 = 直到停止）")
     ap.add_argument("--arb", type=int, default=None, help="（測試）啟動後自動 ⚡ ARB＋擷取，循環 N 次")
-    ap.add_argument("--arb-tpl", default="", help="（測試）共用範本 RAMP / BROWNOUT / ONOFFON")
+    ap.add_argument("--arb-tpl", default="", help="（測試）Test ID SV3 / SV5 / SV10 / SV11 / SV12（舊範本 RAMP / BROWNOUT / ONOFFON 仍可用）")
     ap.add_argument("--arb-ch", type=int, default=None, help="（測試）ARB 輸出通道 1/2/3/4（預設 3）")
     ap.add_argument("--unplug", default="", help="（示範測試）MODEL:秒數@幾秒後，例如 6104B:4@3")
     ap.add_argument("--folder", default="", help="存檔資料夾")

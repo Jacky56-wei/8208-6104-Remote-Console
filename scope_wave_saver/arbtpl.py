@@ -10,11 +10,20 @@
             → User Defined 3 點（同 arbmodule ON-OFF-ON 磚、dutpower.cycle_config：ON → 0 V → ON，結束停在最後值）
 掃描：每次擷取用下一個值（預設；一次 ARB = 一次擷取，序號對應掃描值）或全部放在同一個 ARB。
 數值可帶單位（2ms、100u、12 V），用 arbmodule.parse_num（與 N6705 前面板一樣）。
+
+Test ID（2026-11-29 使用者：「這個 UI tool 定義給 3/5/10/11/12 用即可」）— 波形用 Autotest_tool u2core.vinsv／resetprofile 產生：
+  SV3   Voltage ramp：每個 t1（官方 13 個 1.65 ms–5 s）各一次 Ramp up、Ramp down（vinsv.ramp_config）
+  SV5   Reset IC：Falling 階梯（VIN → 結束 V）、Rising 階梯（0 → 結束 V），每階 = 步階 V × 停留（STA；預設 resetprofile.PARAMS）
+  SV10  Voltage margin：80–120 % 每個準位一次（vinsv.margin_levels；12 V 用表列電壓），停留後維持該準位
+  SV11  Instant ON/OFF：0 V OFF → VIN 維持 t → 0 V 2 s → VIN（vinsv.instant_steps；case 1–6，7–10 需 DUT UART → N/A）
+  SV12  Brownout：intermediate potential 4 個 pattern（vinsv.id12_pattern_steps，6 V／3.3 V 板 1.65 V，cycle 預設 10）
 """
 from __future__ import annotations
 
 TEMPLATES = [("NONE", "不使用"), ("RAMP", "Ramp（上升 / 下降）"), ("BROWNOUT", "Brownout margin（掉電壓）"),
-             ("ONOFFON", "Instant ON-OFF-ON")]
+             ("ONOFFON", "Instant ON-OFF-ON"),
+             ("SV3", "Test ID 3 · Voltage ramp"), ("SV5", "Test ID 5 · Reset IC"), ("SV10", "Test ID 10 · Voltage margin"),
+             ("SV11", "Test ID 11 · Instant ON/OFF"), ("SV12", "Test ID 12 · Brownout")]
 TPL_NAME = dict(TEMPLATES)
 
 # (key, 顯示, 預設, 單位, 可掃描)
@@ -29,7 +38,27 @@ FIELDS = {
     "ONOFFON": [("von", "ON 準位", "12", "V", False), ("t0", "先 ON 停留", "2ms", "s", False),
                 ("toff", "OFF 時間", "1ms/2ms/5ms", "s", True), ("t1", "再 ON 停留", "20ms", "s", False),
                 ("n", "重複", "1", "n", False)],
+    # ---- Test ID（2026-11-29 使用者：「這個 UI tool 定義給 3/5/10/11/12 用即可」）
+    # 波形直接用 Autotest_tool u2core.vinsv／resetprofile 的函式產生（與 All in Test tool 同一套定義）；
+    # 每個 case 一次 ARB ＝ 一次擷取，「⇄」欄位用 / 分隔、逐 case 跑。
+    "SV3": [("vin", "VIN 標稱", "12", "V", False),
+            ("t1", "t1 Ramp 時間（ms）", "1.65/3.3/7.7/16.5/33/49.5/66/99/165/330/1650/3300/5000", "", True),
+            ("dir", "方向", "上+下", "", False)],
+    # 預設 = u2core.resetprofile.PARAMS["U2"]（Falling 12 → 4 V、Rising 0 → 9 V、粗步階 0.5 V）；選 M.2 時 GUI 換成 PARAMS["M2"]
+    "SV5": [("vin", "VIN 標稱", "12", "V", False), ("v1", "Falling 結束", "4", "V", False),
+            ("rv1", "Rising 結束", "9", "V", False), ("step", "步階", "0.5", "V", False), ("dwell", "每階停留", "20ms", "s", False)],
+    "SV10": [("vin", "VIN 標稱", "12", "V", False),
+             ("pct", "VIN margin %", "80/85/90/95/100/105/110/115/120", "", True),
+             ("dwell", "每個準位停留", "3s", "s", False)],
+    "SV11": [("vin", "VIN 標稱", "12", "V", False), ("t", "t ON 時間（ms）", "10/20/30/40/150/250", "", True),
+             ("off", "OFF 時間", "2s", "s", False)],
+    "SV12": [("vin", "VIN 標稱", "12", "V", False), ("pat", "Pattern", "1/2/3/4", "", True),
+             ("cyc", "Cycle 次數", "10", "n", False)],
 }
+TESTIDS = ("SV3", "SV5", "SV10", "SV11", "SV12")
+# 主觸發斜率（C8 RSTn）：Ramp／Reset 階梯上下都有 → Either；其他 → Falling（沒掉 reset → 強制擷取）
+TID_SLOPE = {"SV3": "EITHER", "SV5": "EITHER", "SV10": "NEG", "SV11": "NEG", "SV12": "NEG"}
+ID11_NA_NOTE = "N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑"
 
 
 def _AM():
@@ -56,7 +85,95 @@ def dip_volts(tok, vn):
     return num(t, "V")
 
 
+def _SV():
+    from u2core import vinsv as SV
+    return SV
+
+
+def _ms_list(text):
+    return [float(x.replace("ms", "").strip()) / 1000.0 for x in values(text)]
+
+
+def _keep_last(c):
+    """ARB 結束停在最後值（Ramp down 停 0 V、Ramp up 停 VIN）→ 上／下交替跑時下一個 case 從對的電壓開始，
+    不會先跳回 DC 準位（N6705 預設 ARB 結束回 DC = 一次多餘的瞬間上電）"""
+    c.last_value = True
+    return c
+
+
+def tid_cases(tpl, p):
+    """Test ID → [{"case", "label", "point", "make": fn(ch) → ArbConfig}]（每個 case 一次 ARB）"""
+    SV = _SV()
+    vin = num(p.get("vin", 12), "V") or 12.0
+    out = []
+    if tpl == "SV3":
+        dirs = {"上": ["up"], "下": ["down"]}.get(str(p.get("dir", "")).strip(), ["up", "down"])
+        k = 0
+        for t1 in _ms_list(p.get("t1", "")):
+            for d in dirs:
+                k += 1
+                lab = f"t1 {t1 * 1e3:g} ms {'Ramp up' if d == 'up' else 'Ramp down'}"
+                out.append({"case": k, "label": lab, "point": f"0 V {'→' if d == 'up' else '←'} {vin:g} V",
+                            "make": lambda ch, t1=t1, d=d: _keep_last(SV.ramp_config(d, t1, vin=vin, channel=ch))})
+        return out
+    if tpl == "SV5":
+        import math
+        AM = _AM()
+        step = abs(num(p.get("step", 0.5), "V")) or 0.5
+        dwell = num(p.get("dwell", "20ms"), "s")
+        if dwell <= 0:
+            raise ValueError("Test ID 5 每階停留要 > 0")
+
+        def stair(ch, v0, v1):
+            n = max(1, int(math.ceil(abs(v1 - v0) / step - 1e-9)))
+            c = AM.ArbConfig(channel=ch, shape="STA", name="SV5", dc_value=vin, repeat=1, last_value=True)
+            for k_, v_ in (("v0", v0), ("v1", v1), ("t0", SV.TOOL_DWELL_S), ("t1", n * dwell), ("t2", SV.TOOL_DWELL_S), ("n", n)):
+                c.set(k_, v_)
+            return c
+        v1, rv1 = num(p.get("v1", 4), "V"), num(p.get("rv1", 9), "V")
+        nf = max(1, int(math.ceil(abs(vin - v1) / step - 1e-9)))
+        nr = max(1, int(math.ceil(abs(rv1) / step - 1e-9)))
+        out.append({"case": 1, "label": f"Falling {vin:g} → {v1:g} V（{nf} 階）", "point": "RSTn H→L（PRST falling）",
+                    "make": lambda ch: stair(ch, vin, v1)})
+        out.append({"case": 2, "label": f"Rising 0 → {rv1:g} V（{nr} 階）", "point": "RSTn L→H（PRST rising）",
+                    "make": lambda ch: stair(ch, 0.0, rv1)})
+        return out
+    if tpl == "SV10":
+        dwell = num(p.get("dwell", "3s"), "s")
+        for k, lv in enumerate(SV.margin_levels(",".join(values(p.get("pct", ""))), vin), 1):
+            v = float(lv["vin"])
+            out.append({"case": k, "label": f"{lv['pct']:g} % = {v:g} V", "point": f"VIN {lv['label']}",
+                        "make": lambda ch, v=v, pct=lv["pct"]: SV._udef("SV10", [[v, dwell, 0, f"VIN {pct:g} %"]], ch, v, True)})
+        return out
+    if tpl == "SV11":
+        off = num(p.get("off", "2s"), "s")
+        pts = {round(t_ms / 1000.0, 9): (no, pt) for no, t_ms, pt in SV.ID11_CASES}
+        for k, t in enumerate(_ms_list(p.get("t", "")), 1):
+            no, pt = pts.get(round(t, 9), (None, f"t {t * 1e3:g} ms（使用者填入，非表上 case）"))
+            # 前面先 0 V（OFF 時間）→ ON 的那一刻 = t 計時起點（同 vinsv.id11_captest_config「VIN OFF 2 s → ON」）
+            steps = lambda t=t, pt=pt: ([[0.0, off, 0, "OFF（t 計時起點前）"]]
+                                        + SV.instant_steps(t, off_s=off, vin=vin, point=pt))
+            out.append({"case": no if no is not None else k, "label": f"t {t * 1e3:g} ms", "point": pt,
+                        "make": lambda ch, steps=steps: SV._udef("SV11", steps(), ch, vin, True)})
+        return out
+    if tpl == "SV12":
+        cyc = SV.id12_cycles(p.get("cyc", ""))
+        pats = {no: (nm, hold, c) for no, nm, hold, c in SV.ID12_PATTERNS}
+        for tok in values(p.get("pat", "")):
+            no = int(float(tok))
+            if no not in pats:
+                raise ValueError(f"Test ID 12 pattern 只有 1–4：{tok}")
+            nm, hold, c = pats[no]
+            out.append({"case": no, "label": nm, "point": nm,
+                        "make": lambda ch, no=no, nm=nm, hold=hold, c=c: SV._udef(
+                            "SV12", SV.id12_pattern_steps(no, nm, hold, c, cyc, vin=vin), ch, vin, True)})
+        return out
+    return out
+
+
 def n_sweep(tpl, p):
+    if tpl in TESTIDS:
+        return max(1, len(tid_cases(tpl, p)))
     for k, _lb, _d, _u, sw in FIELDS.get(tpl, []):
         if sw:
             return max(1, len(values(p.get(k, ""))))
@@ -64,6 +181,12 @@ def n_sweep(tpl, p):
 
 
 def sweep_label(tpl, p, idx):
+    if tpl in TESTIDS:
+        cs = tid_cases(tpl, p)
+        if not cs or idx is None:
+            return ""
+        c = cs[idx % len(cs)]
+        return f"Case {c['case']} {c['label']}"
     for k, lb, _d, _u, sw in FIELDS.get(tpl, []):
         if sw:
             vs = values(p.get(k, ""))
@@ -75,6 +198,13 @@ def sweep_label(tpl, p, idx):
 def build(tpl, p, ch=1, idx=None, name=""):
     """範本 ＋ 參數 → ArbConfig。idx = 掃描第幾個值（None = 全部串在同一個 ARB）"""
     AM = _AM()
+    if tpl in TESTIDS:                                 # Test ID：一個 case 一次 ARB（idx None → 第 1 個 case）
+        cs = tid_cases(tpl, p)
+        if not cs:
+            raise ValueError(f"{TPL_NAME[tpl]}：沒有任何 case")
+        c = cs[(idx or 0) % len(cs)]["make"](ch)
+        c.name = name or c.name
+        return c
     if tpl == "RAMP":
         c = AM.ArbConfig(channel=ch, shape="TRAP", last_value=True, dc_value=num(p["v0"], "V"),
                          repeat=max(1, int(num(p.get("n", 1)))), name=name or "Ramp")
@@ -117,7 +247,24 @@ def describe(tpl, p, idx=None):
     d.update({k: str(p.get(k, "")) for k, *_r in FIELDS.get(tpl, [])})
     if idx is not None and n_sweep(tpl, p) > 1:
         d["sweep"] = sweep_label(tpl, p, idx)
+    if tpl in TESTIDS:
+        cs = tid_cases(tpl, p)
+        c = cs[(idx or 0) % len(cs)] if cs else {}
+        d.update({"test_id": int(tpl[2:]), "case": c.get("case"), "case_label": c.get("label", ""),
+                  "point": c.get("point", "")})
     return d
+
+
+def vmax(tpl, p):
+    """所有 case 的最高輸出電壓（Auto scale 的 VIN 範圍；Test ID 10 120 % = 14.4 V）"""
+    best = 0.0
+    for idx in range(n_sweep(tpl, p)):
+        try:
+            _t, v = preview(build(tpl, p, idx=idx))
+            best = max(best, max(v) if v else 0.0)
+        except Exception:  # noqa: BLE001
+            pass
+    return best
 
 
 def preview(cfg):

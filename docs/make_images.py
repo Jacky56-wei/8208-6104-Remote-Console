@@ -15,7 +15,7 @@ ROOT = os.path.dirname(HERE)
 RAW = os.path.join(HERE, "_raw")
 
 LEFT = "conn,trig,ch,pm,save,cap,seq,arb,spec,noise"
-RIGHT = "shots,waves,seqv,specv,noisev,pmt,saved,log,nvme"
+RIGHT = "shots,waves,seqv,specv,noisev,pmt,saved,nvme"
 
 
 def fold(open_left="", open_right=""):
@@ -36,15 +36,15 @@ SCEN = {
     "chpm": (fold("ch,pm", "shots"), 4),
     "savecap": (fold("save,cap", "shots"), 4),
     "seqcfg": (fold("seq", "seqv"), 4),
-    "run_stack": (["--capture", "1", "--arb-tpl", "RAMP"] + fold("trig", "shots,saved"), 8),
+    "run_stack": (["--capture", "1", "--arb-tpl", "SV11"] + fold("trig", "shots,saved"), 8),
     "run_merge": (["--capture", "1", "--view", "merge"] + fold("cap", "waves,saved"), 8),
     "run_seq_up": (["--capture", "1", "--view", "seq", "--sim-window=-8,10"] + fold("seq", "seqv,saved"), 8),
     "run_seq_down": (["--capture", "2", "--view", "seq", "--sim-window=-3,10"] + fold("seq", "seqv,saved"), 11),
     "pm": (["--capture", "1"] + fold("pm", "pmt"), 8),
-    "arb_ramp": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "RAMP"] + fold("arb", "seqv"), 14),
-    "arb_brown": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "BROWNOUT"] + fold("arb", "seqv"), 20),
-    "arb_onoff": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "ONOFFON"] + fold("arb", "seqv"), 16),
-    "arb_idle": (["--arb-tpl", "BROWNOUT"] + fold("arb", "shots"), 4),
+    "arb_ramp": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "SV3"] + fold("arb", "seqv"), 14),
+    "arb_brown": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "SV12"] + fold("arb", "seqv"), 20),
+    "arb_onoff": (["--scroll", "0.3", "--arb", "1", "--arb-tpl", "SV11"] + fold("arb", "seqv"), 16),
+    "arb_idle": (["--arb-tpl", "SV10"] + fold("arb", "shots"), 4),
     "noise": (["--capture", "1"] + fold("noise", "noisev"), 8),
     "spec_u2": (["--capture", "1", "--form", "U2"] + fold("spec", "specv"), 8),
     "spec_m2": (["--capture", "1", "--form", "M2"] + fold("spec", "specv"), 8),
@@ -52,8 +52,8 @@ SCEN = {
     "nvme_auto": (["--nvme-auto", "--capture", "1", "--scroll", "1.0"] + fold("arb,conn", "nvme,saved"), 10),
     "nvme_drop": (["--nvme-auto", "--nvme-stop-on-drop", "--nvme-sim-seq", "ok,drop", "--capture", "0"]
                   + fold("arb,conn", "shots,saved"), 14),
-    "cont": (["--capture", "3"] + fold("cap", "seqv,saved,log"), 13),
-    "unplug": (["--capture", "0", "--unplug", "6104B:6@3"] + fold("conn,cap", "shots,log"), 7),
+    "cont": (["--capture", "3"] + fold("cap", "seqv,saved"), 13),
+    "unplug": (["--capture", "0", "--unplug", "6104B:6@3"] + fold("conn,cap", "shots,saved"), 7),
     "folded": (fold("", ""), 4),
 }
 
@@ -187,14 +187,14 @@ def out_overview():
     s.rect((18, y0 - 6, 1112, y1 + 42), pad=2)
     s.num(1135 - 20, y0 + 12, 1)
     # 工具列、DUT、狀態
-    s.rect(s.find("▶ 擷取＋存檔")[:2] + s.find("匯出 CSV")[2:], pad=3)
-    s.num(1380, 28, "A")
+    s.rect(s.find("▶ 擷取＋存檔")[:2] + s.find("⤒ 寫入儀器設定")[2:], pad=3)
+    s.num(975, 28, "A")
     s.rect((12, 80, 700, 160), pad=2)
     s.num(740, 118, "B")
     s.rect((1735, 8, 1912, 48), pad=3)
     s.num(1715, 28, "C")
     # 右欄
-    for i, k in enumerate(["兩台實機畫面", "合一張", "上 / 下電時序", "設計規格判比（實測 vs 電源設計表）", "突波／雜訊量測結果", "P 量測結果", "存檔結果", "紀錄"]):
+    for i, k in enumerate(["兩台實機畫面", "合一張", "上 / 下電時序", "設計規格判比（實測 vs 電源設計表）", "突波／雜訊量測結果", "P 量測結果", "存檔結果"]):
         x0, y0, x1, y1 = s.find(k, cls="Label", xmin=1100)
         s.num(1860, (y0 + y1) // 2, f"R{i + 1}", r=17)
     return s.save("01_overview.png", (0, 0, 1920, 1040))
@@ -202,8 +202,8 @@ def out_overview():
 
 def out_toolbar():
     s = Shot("ov")
-    items = [("▶ 擷取＋存檔", 1), ("■ 停止", 2), ("⚡ ARB＋擷取", 3), ("⟳ 實圖即時更新", 4), ("📷 存上下實圖", 5),
-             ("PY_VAR", 6), ("⤓ 讀回儀器設定", 7), ("⤒ 寫入儀器設定", 8), ("結果資料夾", 9), ("匯出 CSV", 10), ("已同步", 11)]
+    items = [("▶ 擷取＋存檔", 1), ("■ 停止", 2), ("⚡ ARB＋擷取", 3), ("📷 存上下實圖", 4),
+             ("PY_VAR", 5), ("⤓ 讀回儀器設定", 6), ("⤒ 寫入儀器設定", 7), ("已同步", 8)]
     tb = s.im.crop((0, 0, 1920, 52))
     cv = Image.new("RGB", (1920, 90), "white")
     cv.paste(tb, (0, 0))
@@ -323,8 +323,9 @@ def out_arb_buttons():
     s = Shot("arb_idle")
     s.mark(s.find("CH1", cls="Button"), 1, "tl")
     s.mark(s.find("CH3", cls="Button"), 2, "tr")
-    s.mark((s.find("Ramp", cls="Button")[0], s.find("Ramp", cls="Button")[1], s.find("Instant", cls="Button")[2], s.find("Instant", cls="Button")[3]), 3, "tl")
-    s.mark((s.find("標稱")[0], s.find("標稱")[1], 1090, s.find("重複")[3] + 30), 4, "tr")
+    s.mark((s.find("Test ID 3", cls="Button")[0], s.find("Test ID 3", cls="Button")[1], s.find("Test ID 12", cls="Button")[2], s.find("Test ID 12", cls="Button")[3]), 3, "tl")
+    s.mark((s.find("VIN 標稱")[0], s.find("VIN 標稱")[1], 1090, s.find("每個準位停留")[3] + 30), 4, "tr")
+    s.mark(s.find("沒觸發也存波形"), 7, "r")
     s.mark(s.find("ARB 啟動＋擷取", cls="Button"), 5, "tl")
     s.mark(s.find("安全中止"), 6, "tl")
     return s.save("14_arb_buttons.png", (0, 460, 1120, 940))
@@ -699,7 +700,6 @@ def out_continuous():
     s.mark(s.find("3 / 3"), 2, "tl")
     s.mark((1138, tv[1] - 27, 1912, cv[3] - 20), 3, "tl")
     s.mark(_big(s, "Text", 0), 4, "tl")
-    s.mark(_big(s, "Text", 1), 5, "tl")
     return s.save("26_continuous.png", (0, 0, 1920, 1040))
 
 
