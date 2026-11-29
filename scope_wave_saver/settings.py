@@ -13,6 +13,7 @@
   觸發   trigpanel.write_trigger：TRIG_SELECT EDGE,SR,Cn,HT,OFF · Cn:TRIG_LEVEL · Cn:TRIG_SLOPE；
          EITHER → Cn:TRIG_SLOPE WINDOW，讀回不是雙向 → VBS app.Acquisition.Trigger.Cn.Slope = "Either"
   時基   TIME_DIV · TRIG_DELAY；通道 Cn:VOLT_DIV / Cn:OFFSET（電流 A → VBS VerScale / VerOffset，scopesync.vdiv_cmd）
+  V/div  read_vdiv / write_vdiv：只讀 / 只寫每通道 V/div、Offset（③「⤓ 讀回 V/div」「⤒ 寫入 V/div」；Auto scale 後自動讀回）
   名稱   busname.set_names（scopesync）；P1–P24 pmeas.setup（只寫示波器支援的 Pn，其餘 PC 計算並提醒）
   同步   scope2.sync_plan：MASTER AUXILIARY_OUTPUT TRIGGER_OUT ＋ VBS AuxOutput.AuxMode = "TriggerOut"；
          SLAVE TRIG_SELECT EDGE,SR,EX10,HT,OFF · EX10:TRIG_LEVEL 0.5 · EX10:TRIG_SLOPE POS
@@ -110,6 +111,49 @@ def read(q, model, role="master"):
             sync[k] = "?"
     out["sync"] = sync
     return out
+
+
+def read_vdiv(q, model, units=None):
+    """只讀每個通道的 V/div 與 Offset（Auto scale 調完後帶回畫面看）→ [{"ch","vdiv","offset"}]
+    電流通道（units[ch] == "A"）用 VBS VerScale / VerOffset 讀（寫入也是走 VBS，見 scopesync.vdiv_cmd）"""
+    units = units or {}
+    out = []
+    for c in range(1, SCOPES[model][1] + 1):
+        if units.get(c) == "A":
+            vd = _num(_vbs(q(f"VBS? 'return=app.Acquisition.C{c}.VerScale'")))
+            of = _num(_vbs(q(f"VBS? 'return=app.Acquisition.C{c}.VerOffset'")))
+        else:
+            vd, of = _num(q(f"C{c}:VOLT_DIV?")), _num(q(f"C{c}:OFFSET?"))
+        out.append({"ch": c, "vdiv": vd, "offset": of})
+    return out
+
+
+def write_vdiv(w, q, model, rows, units=None, tol=0.02):
+    """畫面的 V/div、Offset → 示波器（只動這兩項，觸發 / 時基 / bus name 不碰）→ 讀回比對，回傳不符清單
+    rows = [{"ch","vdiv","offset"}]；vdiv 沒填（None）的通道不送"""
+    units = units or {}
+    for r in rows:
+        ch = int(r["ch"])
+        a = units.get(ch) == "A"
+        if r.get("vdiv"):
+            w(f"VBS 'app.Acquisition.C{ch}.VerScale = {float(r['vdiv']):.6g}'" if a
+              else f"C{ch}:VOLT_DIV {float(r['vdiv']):.6g}V")
+        if r.get("offset") is not None:
+            w(f"VBS 'app.Acquisition.C{ch}.VerOffset = {float(r['offset']):.6g}'" if a
+              else f"C{ch}:OFFSET {float(r['offset']):.6g}V")
+    bad = []
+    rb = {x["ch"]: x for x in read_vdiv(q, model, units)}
+    for r in rows:
+        ch = int(r["ch"])
+        got = rb.get(ch) or {}
+        for k, nm in (("vdiv", "V/div"), ("offset", "Offset")):
+            want = r.get(k)
+            if want is None or (k == "vdiv" and not want):
+                continue
+            g = got.get(k)
+            if g is None or abs(g - float(want)) > max(abs(float(want)) * tol, 1e-6):
+                bad.append(f"C{ch} {nm} 寫 {float(want):g}、讀回 {g if g is not None else '?'}")
+    return bad
 
 
 def trigger_cmds(ch, level, slope):

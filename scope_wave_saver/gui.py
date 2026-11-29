@@ -572,14 +572,23 @@ class WaveSaverUI(tk.Tk):
         ttk.Combobox(top, textvariable=self._sv("name_mode", "通道名稱 Alias（不支援 → Label）"),
                      values=["通道名稱 Alias（不支援 → Label）", "波形 Label", "Alias + Label"], state="readonly",
                      width=26).pack(side="left", padx=4)
-        ttk.Button(top, text="⤒ 寫入 bus name", style="U.Small.TButton").pack(side="left", padx=4)
-        ttk.Button(top, text="⤓ 讀回", style="U.Small.TButton").pack(side="left")
+        # 2026-11-29 使用者：「Auto scale 調出來的 V/div 弄一個讀回儀器設定跟寫入儀器」
+        # （原本沒接功能的「⤒ 寫入 bus name」「⤓ 讀回」換成這兩顆；bus name 用工具列 ⤒／⤓ 儀器設定）
+        b_rd = ttk.Button(top, text="⤓ 讀回 V/div", style="U.Small.TButton", command=self.read_vdiv)
+        b_rd.pack(side="left", padx=(8, 4))
+        b_wr = ttk.Button(top, text="⤒ 寫入 V/div", style="U.Small.TButton", command=self.write_vdiv)
+        b_wr.pack(side="left")
+        if getattr(self, "Tip", None):
+            self.Tip(b_rd, "從示波器讀回每個通道目前的 V/div 與 Offset 填進下表（看 Auto scale 調成多少）。"
+                           "對象跟工具列「兩台／主／輔」一樣。連線後的 Auto scale、ARB 強制擷取後的 Auto scale 做完也會自動讀回")
+            self.Tip(b_wr, "把下表的 V/div、Offset 寫進示波器（只動這兩項，觸發／時基／bus name 不碰），寫完讀回比對。"
+                           "電流通道（A）用 VBS VerScale／VerOffset。空白 = 不送")
         nb = ttk.Notebook(f)
         nb.pack(fill="x", pady=(4, 0))
         for m, role in ((SLAVE_DEF, "輔"), (MASTER_DEF, "主")):
             t = ttk.Frame(nb, padding=4)
             nb.add(t, text=f"  {role} {m}  ")
-            heads = ("存", "CH", "bus name", "標稱 V", "V/div", "Offset", "示波器上名稱")
+            heads = ("存", "CH", "bus name", "標稱 V", "V/div", "Offset（V）", "示波器上名稱")
             for j, h in enumerate(heads):
                 tk.Label(t, text=h, bg="#0E9BD8", fg="white", font=(self.fam, 9, "bold"), padx=4).grid(
                     row=0, column=j, sticky="we", padx=1)
@@ -592,11 +601,95 @@ class WaveSaverUI(tk.Tk):
                 lb = ttk.Label(t, text=f"{vn:g}" if vn else ("電流 A" if nm in UNIT_A else "—"))
                 lb.grid(row=rr, column=3)
                 self._vnom_lbl[(m, i)] = lb
-                from .demo_scale import vdiv_for
-                ttk.Label(t, text=vdiv_for(vn)).grid(row=rr, column=4)
-                ttk.Label(t, text=f"{-3.5 * float(vdiv_for(vn).split()[0]) * (1e-3 if 'mV' in vdiv_for(vn) else 1):.3g} V"
-                          if vn else "0 V").grid(row=rr, column=5)
+                vd0, of0 = self._vdiv_default(vn)
+                ttk.Entry(t, textvariable=self._sv(f"vdiv_{m}_{i}", vd0), width=8, justify="right").grid(
+                    row=rr, column=4, padx=2)
+                ttk.Entry(t, textvariable=self._sv(f"off_{m}_{i}", of0), width=8, justify="right").grid(
+                    row=rr, column=5, padx=2)
                 ttk.Label(t, text=nm + " ✓", foreground=PASS_C[0]).grid(row=rr, column=6, sticky="w", padx=4)
+
+    @staticmethod
+    def _vdiv_default(vn):
+        """表格初值 = Auto scale 會設的值（u2core.scopescale.best_vdiv：0～標稱佔 6 格置中）；電流 / 無標稱 → 空白"""
+        if not vn:
+            return "", ""
+        try:
+            from u2core.scopescale import best_vdiv
+            vd, of = best_vdiv(float(vn), 0.0)
+            return f"{vd:g}", f"{of:g}"
+        except Exception:  # noqa: BLE001
+            return "", ""
+
+    def _units(self, m):
+        return {i + 1: "A" for i in range(NCH[m]) if NAMES[m][i] in UNIT_A}
+
+    def _vdiv_rows(self, m):
+        """③ 表 → [{"ch","vdiv","offset"}]（空白 = None；數字不對 → ValueError）"""
+        rows = []
+        for i in range(NCH[m]):
+            r = {"ch": i + 1}
+            for k, key in (("vdiv", f"vdiv_{m}_{i}"), ("offset", f"off_{m}_{i}")):
+                txt = self.v[key].get().strip().replace("V", "").replace("A", "").strip()
+                if not txt:
+                    r[k] = None
+                    continue
+                try:
+                    r[k] = float(txt)
+                except ValueError:
+                    raise ValueError(f"{m} C{i + 1} {'V/div' if k == 'vdiv' else 'Offset'}「{self.v[key].get()}」不是數字")
+                if k == "vdiv" and r[k] <= 0:
+                    raise ValueError(f"{m} C{i + 1} V/div 要 > 0")
+            rows.append(r)
+        return rows
+
+    def _fill_vdiv(self, m, rows):
+        n = 0
+        for r in rows or []:
+            i = int(r["ch"]) - 1
+            if 0 <= i < NCH[m]:
+                if r.get("vdiv") is not None:
+                    self.v[f"vdiv_{m}_{i}"].set(f"{r['vdiv']:.4g}")
+                    n += 1
+                if r.get("offset") is not None:
+                    self.v[f"off_{m}_{i}"].set(f"{r['offset']:.4g}")
+        return n
+
+    def read_vdiv(self, why="讀回 V/div"):
+        from . import settings as ST
+        for m in self._targets():
+            def job(m=m):
+                try:
+                    rows = self.links[m].call(lambda d: ST.read_vdiv(d.q, m, self._units(m)))
+                except Exception as e:  # noqa: BLE001
+                    self._bg(m, why, False, str(e))
+                    return
+                self.q_ui.put(("vdiv", m, rows, why))
+            threading.Thread(target=job, daemon=True).start()
+
+    def write_vdiv(self):
+        from . import settings as ST
+        for m in self._targets():
+            try:
+                rows = self._vdiv_rows(m)
+            except ValueError as e:
+                self.bg_result(m, "寫入 V/div", False, str(e))
+                continue
+            units = self._units(m)
+
+            def job(m=m, rows=rows, units=units):
+                try:
+                    bad = self.links[m].call(lambda d: ST.write_vdiv(d.w, d.q, m, rows, units))
+                except Exception as e:  # noqa: BLE001
+                    self._bg(m, "寫入 V/div", False, str(e))
+                    return
+                lc = self.last_cfg.get(m)
+                if lc:                                     # 重連後重新套用的設定也換成新的 V/div
+                    by = {r["ch"]: r for r in rows}
+                    for c in lc.get("channels") or []:
+                        c.update({k: by.get(c["ch"], {}).get(k) for k in ("vdiv", "offset")})
+                n = sum(1 for r in rows if r.get("vdiv"))
+                self._bg(m, "寫入 V/div", not bad, "；".join(bad) if bad else f"{n} CH 寫入並讀回一致")
+            threading.Thread(target=job, daemon=True).start()
 
     # ---- ④ P1–P24
     def _pm(self, f):
@@ -1651,9 +1744,13 @@ class WaveSaverUI(tk.Tk):
         elif first:
             def scale():
                 chans = [{"ch": i + 1, "vmax": VNOM[nm]} for i, nm in enumerate(NAMES[m]) if VNOM.get(nm) and nm not in UNIT_A]
-                if not dev.sim:
-                    from u2core.scopescale import auto_scale_channels
-                    auto_scale_channels(dev.w, dev.q, chans, verify=False)
+                from u2core.scopescale import auto_scale_channels
+                auto_scale_channels(dev.w, dev.q, chans, verify=False)     # 示範模式送到模擬示波器（記住數值、可讀回）
+                try:                                                       # 調完讀回 → ③ 通道表看得到 Auto scale 結果
+                    from . import settings as ST
+                    self.q_ui.put(("vdiv", m, ST.read_vdiv(dev.q, m, self._units(m)), "Auto scale 讀回 V/div"))
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"[{m}] ⚠ Auto scale 後讀回 V/div 失敗：{e}")
                 return True, f"{len(chans)}/{NCH[m]} CH" + ("（電流不動）" if any(n in UNIT_A for n in NAMES[m]) else "")
             step("Auto scale", scale)
 
@@ -1729,6 +1826,9 @@ class WaveSaverUI(tk.Tk):
                     self._fit_shots()
                 elif k == "readback":
                     self._apply_readback(it[1], it[2])
+                elif k == "vdiv":
+                    n = self._fill_vdiv(it[1], it[2])
+                    self.bg_result(it[1], it[3], True, f"{n} CH V/div、Offset 已帶回 ③ 通道表")
                 elif k == "nvme":
                     rows, note = it[1], it[2]
                     if isinstance(rows, dict) and rows.get("error"):
@@ -2394,7 +2494,7 @@ class WaveSaverUI(tk.Tk):
                     trig=trig, trig_text=self._trig_text(), nvme=nvme,
                     force_on_miss=bool(self.v["arb_force"].get()) if "arb_force" in self.v else True,
                     autoscale_on_miss=bool(self.v["arb_force"].get()) if "arb_force" in self.v else True,
-                    autoscale=self._autoscale_plan(),
+                    autoscale=self._autoscale_plan(), units={m: self._units(m) for m in NCH},
                     noise=self._noise_cfg(), spec_compare=self._spec_csv, **o)
 
     def _autoscale_plan(self):
@@ -2534,6 +2634,9 @@ class WaveSaverUI(tk.Tk):
                                   "".join(f"    {os.path.basename(p)}\n" for p in d["files"]))
             self.saved_txt.see("end")
             self.last_saved = d["files"]
+        elif kind == "vdiv":
+            n = self._fill_vdiv(d["model"], d["rows"])
+            self.log(f"[{d['model']}] 強制擷取後 Auto scale：{n} CH V/div 已帶回 ③ 通道表")
         elif kind == "nvme_drop":
             self._drop_seq = d["seq"]
             self.v_status.set(f"■ 掉盤，已停止擷取（第 {d['seq']} 次）— 波形已保留；N6705 輸出未關")
@@ -2572,7 +2675,9 @@ class WaveSaverUI(tk.Tk):
                          "mode": self.v["trig_mode"].get()},
                 "timebase": {"tdiv": float(self.v["tdiv"].get() or 0) or None, "delay": float(self.v["delay"].get() or 0)},
                 "channels": [{"ch": i + 1, "on": self.v[f"en_{m}_{i}"].get(), "name": self.v[f"nm_{m}_{i}"].get().strip(),
-                              "unit": "A" if NAMES[m][i] in UNIT_A else "V"} for i in range(NCH[m])],
+                              "unit": "A" if NAMES[m][i] in UNIT_A else "V",
+                              "vdiv": vd["vdiv"], "offset": vd["offset"]}
+                             for i, vd in zip(range(NCH[m]), self._vdiv_rows(m))],
                 "pm": self._pm_rows(m), "sync": {"on": True},
                 "name_mode": "label" if mode.startswith("波形") else "both" if mode.startswith("Alias +") else "name"}
 
@@ -2599,7 +2704,7 @@ class WaveSaverUI(tk.Tk):
                     self._bg(m, "寫入儀器設定", False, str(e))
                     return
                 self.last_cfg[m] = cfg                      # 重連後重新套用
-                self._bg(m, "寫入儀器設定", not bad, "；".join(bad) if bad else "觸發 / 時基 / 通道 / bus name / P1–P24 / 主輔同步")
+                self._bg(m, "寫入儀器設定", not bad, "；".join(bad) if bad else "觸發 / 時基 / 通道 / V/div / bus name / P1–P24 / 主輔同步")
             threading.Thread(target=job, daemon=True).start()
 
     def read_settings(self):
@@ -2641,7 +2746,8 @@ class WaveSaverUI(tk.Tk):
                 self.v[f"en_{m}_{i}"].set(bool(c.get("on")))
                 if c.get("name"):
                     self.v[f"nm_{m}_{i}"].set(c["name"])
-        self.bg_result(m, "讀回儀器設定", True, "觸發 / 時基 / 通道 / bus name 已帶回畫面")
+        self._fill_vdiv(m, cfg.get("channels"))
+        self.bg_result(m, "讀回儀器設定", True, "觸發 / 時基 / 通道 / V/div / bus name 已帶回畫面")
 
     # ------------------------------------------------------------------ 實圖即時更新 ＋ 連線心跳
     def _live_tick(self):

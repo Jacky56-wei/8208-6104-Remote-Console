@@ -538,6 +538,7 @@ class SimScope(LeCroyScope):
         self.png = png
         self.mode, self.inr, self.jit, self.t_trig, self.t_arm = "STOP", 0, {}, None, None
         self.sent = []
+        self.vdiv, self.voff = {}, {}                     # 模擬：記住寫進來的 V/div、Offset（讀回用）
 
     def _chk(self):
         if self.bus.is_down(self.model):
@@ -570,6 +571,10 @@ class SimScope(LeCroyScope):
         self._chk()
         self.sent.append(cmd)
         c = cmd.strip().upper()
+        m = (re.match(r"C(\d+):(VOLT_DIV|VDIV|OFFSET|OFST)\s+([-+0-9.E]+)", c)
+             or re.match(r"VBS\s+'APP\.ACQUISITION\.C(\d+)\.(VERSCALE|VEROFFSET)\s*=\s*([-+0-9.E]+)", c))
+        if m:
+            (self.vdiv if m.group(2) in ("VOLT_DIV", "VDIV", "VERSCALE") else self.voff)[int(m.group(1))] = float(m.group(3))
         if c == "STOP":
             self.mode = "STOP"
         elif c in ("FRTR", "FORCE_TRIGGER"):              # 強制擷取：SINGLE 中 → 立刻擷取（有 ARB 就用 ARB 的波形，沒過門檻也一樣）
@@ -624,6 +629,12 @@ class SimScope(LeCroyScope):
             return "1"
         if "APP.MEASURE.P" in c:                          # 模擬：示波器 P 值讀不到 → 只有 PC 計算值
             return "VBS "
+        m = (re.match(r"C(\d+):(VOLT_DIV|VDIV|OFFSET|OFST)\?", c)
+             or re.match(r"VBS\?\s+'RETURN=APP\.ACQUISITION\.C(\d+)\.(VERSCALE|VEROFFSET)", c))
+        if m:
+            vd = m.group(2) in ("VOLT_DIV", "VDIV", "VERSCALE")
+            v = (self.vdiv if vd else self.voff).get(int(m.group(1)), 1.0 if vd else 0.0)
+            return (f"VBS {v:.6G}" if c.startswith("VBS") else f"C{m.group(1)}:{m.group(2)} {v:.4E} V")
         return "ON" if c.endswith("TRACE?") else "1E-6"
 
     def stop(self):

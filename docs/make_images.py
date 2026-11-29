@@ -264,8 +264,8 @@ def out_trigger():
 
 def out_channels():
     s = Shot("chpm")
-    s.mark(s.find("寫入 bus name"), 1, "tl")
-    s.mark(s.find("讀回", cls="Button", ymin=300, ymax=340), 2, "tl")
+    s.mark(s.find("讀回 V/div"), 1, "tl")
+    s.mark(s.find("寫入 V/div"), 2, "tl")
     x0, y0, x1, y1 = s.find("bus name", cls="Label")
     s.mark((50, y0 - 4, 560, 535), 3, "tr")
     s.mark(s.find("預設（每 CH"), 4, "tl")
@@ -446,8 +446,8 @@ def out_dut_conn():
 
 def out_channels():
     s = Shot("chpm")
-    s.mark(s.find("寫入 bus name"), 1, "tl")
-    s.mark(s.find("讀回", cls="Button", ymin=300, ymax=340), 2, "tl")
+    s.mark(s.find("讀回 V/div"), 1, "tl")
+    s.mark(s.find("寫入 V/div"), 2, "tl")
     s.mark((26, 385, 560, 540), 3, "r")
     s.mark(s.find("預設（每 CH"), 4, "tl")
     s.mark(s.find("寫入示波器"), 5, "tl")
