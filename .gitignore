@@ -6,3 +6,8 @@ portable/
 dist/
 build/
 .venv/
+/docs/_raw/
+/docs/_build/
+# 示範／實機擷取結果（預設存到 C:\Users\...\scope waveform；在 Linux 會變成名稱帶 C:\ 的資料夾）
+C:*
+*scope waveform*/

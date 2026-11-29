@@ -146,17 +146,28 @@ def scrolled(master, vbar=True, **kw):
     return box, tv
 
 
-def autowrap(label, pad=12, minimum=120, ref=None):
-    """label 的 wraplength 跟著 ref（預設父框）寬度。回傳 label。"""
+def autowrap(label, pad=12, minimum=120, ref=None, siblings=False):
+    """label 的 wraplength 跟著 ref（預設父框）寬度。回傳 label。
+    siblings=True：扣掉同一列其他元件的寬度（label 跟按鈕排同一列時用）。
+    不要拿 label 自己當 ref：label 寬 ↔ 換行互相影響，會一直重排（11-29 實測示範模式卡住）。"""
     ref = ref or label.master
 
     def on(_e=None):
         try:
             w = ref.winfo_width()
+            if siblings:
+                w -= sum(c.winfo_reqwidth() + 12 for c in label.master.winfo_children()
+                         if c is not label and c.winfo_manager())
         except tk.TclError:
             return
         if w > 1:
-            label.configure(wraplength=max(minimum, w - pad))
+            v = max(minimum, w - pad)
+            try:
+                cur = int(float(str(label.cget("wraplength")) or 0))
+            except (tk.TclError, ValueError):
+                cur = -1
+            if cur != v:                         # 值一樣不要重設（重設會再觸發 <Configure> → 無限重排）
+                label.configure(wraplength=v)
     ref.bind("<Configure>", on, add="+")
     label.after_idle(on)
     return label

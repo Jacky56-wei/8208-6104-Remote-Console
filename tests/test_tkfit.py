@@ -63,6 +63,29 @@ class FitTreeTest(unittest.TestCase):
         self.assertLessEqual(int(lb.cget("wraplength")), 300)
 
 
+    def test_autowrap_siblings_settles(self):
+        """label 跟按鈕同一列：換行寬度扣掉按鈕，而且不會一直重排（11-29 示範模式卡住的回歸測試）"""
+        import time
+        self.r.deiconify()
+        self.r.geometry("500x120")
+        f = tk.Frame(self.r)
+        f.pack(fill="x")
+        tk.Button(f, text="⟳ 用目前設定重算").pack(side="right")
+        lb = tk.Label(f, text="#1 上電順序：VIN → VBUS → CORE → DDRVPP → BUSPG → GPIO → DDRIO → PHYIO " * 2, justify="left")
+        lb.pack(side="left")
+        TF.autowrap(lb, pad=16, minimum=80, siblings=True)
+        n = {"c": 0}
+        self.r.bind_all("<Configure>", lambda e: n.__setitem__("c", n["c"] + 1), add="+")
+        t0 = time.time()
+        while time.time() - t0 < 1.0:
+            self.r.update()
+        c0, t0 = n["c"], time.time()
+        while time.time() - t0 < 1.0:
+            self.r.update()
+        self.assertLessEqual(n["c"] - c0, 2)
+        self.assertLess(int(lb.cget("wraplength")), 500)
+
+
 class FigMarginsTest(unittest.TestCase):
     def test_bottom_px(self):
         from matplotlib.backends.backend_agg import FigureCanvasAgg

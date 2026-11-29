@@ -728,8 +728,8 @@ class WaveSaverUI(tk.Tk):
                  font=(self.fam, 9)).pack(side="right", padx=6)
         self.lb_head = tk.Label(hd, text="", bg="#0E9BD8", fg="white", font=(self.fam, 10, "bold"),
                                 anchor="w", justify="left")
-        self.lb_head.pack(side="left", fill="x", expand=True)
-        TF.autowrap(self.lb_head, pad=4, ref=self.lb_head)
+        self.lb_head.pack(side="left")
+        TF.autowrap(self.lb_head, pad=16, siblings=True)
         self.shot_area = tk.Frame(rf, bg="#000000")
         self.shot_area.pack(fill="both", expand=True)
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
@@ -747,8 +747,8 @@ class WaveSaverUI(tk.Tk):
         ttk.Checkbutton(tb2, text="每通道分開排（stack）", variable=self._bv("stack", True), command=self._draw).pack(side="left")
         _l = ttk.Label(tb2, text="只看：兩台讀回的波形資料（WAVEFORM? ALL）畫在同一時間軸，觸發 t = 0 對齊；存檔一律存上下實圖",
                        style="U.Muted.TLabel", justify="left")
-        _l.pack(side="left", padx=8, fill="x", expand=True)
-        TF.autowrap(_l, pad=2, minimum=80, ref=_l)
+        _l.pack(side="left", padx=8)
+        TF.autowrap(_l, pad=24, minimum=80, siblings=True)
         from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
         from matplotlib.figure import Figure
         self.fig = Figure(figsize=(11, 8.5), dpi=96, facecolor="#FFFFFF")
@@ -968,8 +968,8 @@ class WaveSaverUI(tk.Tk):
         self.v_seq_sum = tk.StringVar(self, value="")
         ttk.Button(hd, text="⟳ 用目前設定重算", style="U.Small.TButton", command=self._seq_recalc).pack(side="right")
         _l = ttk.Label(hd, textvariable=self.v_seq_sum, font=(self.fam, 10, "bold"), foreground="#0E9BD8", justify="left")
-        _l.pack(side="left", fill="x", expand=True)
-        TF.autowrap(_l, pad=2, minimum=80, ref=_l)
+        _l.pack(side="left")
+        TF.autowrap(_l, pad=16, minimum=80, siblings=True)
         cols = ("dir", "ord", "sc", "ch", "rail", "ton", "rise", "slew", "dly", "lim", "ok", "note")
         heads = ("方向", "順序", "示波器", "CH", "rail", "上/下電 ms", "10↔90% ms", "slew rate", "延遲 ms", "限制 ms", "判定", "備註")
         tbox, tv = TF.scrolled(top, columns=cols, show="headings", height=8)
@@ -2744,8 +2744,15 @@ def main(argv=None):
     ap.add_argument("--nvme-auto", action="store_true", help="（測試／截圖）啟用 Linux NVMe 並勾選「上電後自動 rescan 認盤」")
     ap.add_argument("--nvme-fail-rate", type=float, default=0.0, help="（示範）自動 rescan 出狀況的機率 0–1：掉盤／晚到／降速／降寬／SMART")
     ap.add_argument("--nvme-sim-seq", default="", help="（示範）自動 rescan 的情境依序循環：ok,drop,late,down_speed,down_width,smart")
+    ap.add_argument("--sim-window", default="", help="（示範／截圖）模擬波形的時間窗 T0,T1（ms，例如 -8,10）；預設 -2,8")
     ap.add_argument("--nvme-stop-on-drop", action="store_true", help="（測試／截圖）勾選「掉盤時停止連續擷取」")
     a = ap.parse_args(argv)
+    if a.sim_window:
+        from . import lecroy as _lc
+        _t0, _t1 = (float(x) * 1e-3 for x in a.sim_window.split(","))
+        _d = list(_lc.sim_waves.__defaults__)     # (jit, t0, t1, n, rng, direction, vnom)
+        _d[1], _d[2] = _t0, _t1
+        _lc.sim_waves.__defaults__ = tuple(_d)
     # 截圖時用暫時版面檔，避免寫進使用者的 ui_layout.json
     layout = a.layout or ("-" if a.shot else "")
     app = WaveSaverUI(demo=not a.real, layout=layout)
