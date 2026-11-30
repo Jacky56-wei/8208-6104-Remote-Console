@@ -318,13 +318,13 @@ sequenceDiagram
 
 需要：Python 3.10–3.13（64 位元）、NI-VISA 或 Keysight IO Libraries，以及 Autotest_tool 的 `u2core`（版型與元件共用，不放在本 repo）。套件見 `requirements.txt`：numpy、matplotlib、pillow、pyvisa、pyvisa-py。示範模式在 Linux 也可以跑（不需 VISA）；實機 USB 與打包以 Windows 為主。
 
-**最簡單：雙擊 `run.bat`**（第一次會建 `.venv` 並裝套件；`U2_TOOL_DIR` 預設 `D:\0.Project\Github_project\Autotest_tool`，可先 `set` 覆寫）。
+**最簡單：雙擊 `run.bat`**（第一次會建 `.venv` 並裝套件）。Autotest_tool 路徑會**自動尋找**：`U2_TOOL_DIR` → 本工具同層 `Autotest_tool`（例：`C:\SSD_Tool\Autotest_tool`）→ 同層 `Autotest_tool-main` → `C:\SSD_Tool\Autotest_tool` → `D:\0.Project\Github_project\Autotest_tool`。兩個資料夾放同一層就不用設定；放別處才需 `set U2_TOOL_DIR=...`。
 
 ```bat
 git clone https://github.com/Jacky56-wei/Dual-Scope-with-Power-Supply-Remote.git
 cd Dual-Scope-with-Power-Supply-Remote
 py -3 -m pip install -r requirements.txt
-set U2_TOOL_DIR=D:\0.Project\Github_project\Autotest_tool
+REM Autotest_tool 放同層會自動找到；不在同層才需要：set U2_TOOL_DIR=D:\你的路徑\Autotest_tool
 py -3 -m scope_wave_saver.gui
 REM 接實機：py -3 -m scope_wave_saver.gui --real
 REM 或：run.bat --real
@@ -371,7 +371,7 @@ py -3 -m unittest discover -s tests
 **雙擊 `build.bat`** → `dist\ScopeWaveSaver\ScopeWaveSaver.exe`（目標電腦不需 Python，但仍需 NI-VISA／Keysight IO）。
 
 ```bat
-set U2_TOOL_DIR=D:\0.Project\Github_project\Autotest_tool
+REM Autotest_tool 放同層會自動找到；不在同層才需要：set U2_TOOL_DIR=D:\你的路徑\Autotest_tool
 py -3 -m pip install -r requirements.txt pyinstaller
 py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 ```

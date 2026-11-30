@@ -4,8 +4,11 @@
 import os
 from PyInstaller.utils.hooks import collect_submodules
 
-TOOL = os.environ.get("U2_TOOL_DIR", r"D:\0.Project\Github_project\Autotest_tool")
-if not os.path.isdir(os.path.join(TOOL, "u2core")):
+import sys
+sys.path.insert(0, os.path.abspath("."))
+from scope_wave_saver.tooldir import find as _find_tool
+TOOL = _find_tool() or os.environ.get("U2_TOOL_DIR", "")
+if not TOOL or not os.path.isdir(os.path.join(TOOL, "u2core")):
     raise SystemExit(f"找不到 u2core：{TOOL}\\u2core（設 U2_TOOL_DIR=Autotest_tool 路徑）")
 
 # 執行時實際載入的 u2core 模組（其餘 u2core 內的延遲 import 交給 PyInstaller 靜態分析）
