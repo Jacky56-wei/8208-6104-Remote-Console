@@ -22,9 +22,8 @@ import tkinter as tk
 from tkinter import ttk
 
 
-_TOOL = os.environ.get("U2_TOOL_DIR") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-if os.path.isdir(os.path.join(_TOOL, "u2core")) and _TOOL not in sys.path:
-    sys.path.insert(0, _TOOL)
+from .tooldir import setup as _tool_setup  # noqa: E402
+_TOOL = _tool_setup() or os.environ.get("U2_TOOL_DIR") or ""   # 自動找 Autotest_tool（見 tooldir.py）
 
 from .pmeas import MATH_MAX, NONE, PARAMS, default_rows, inst_max, parse as pm_parse, warnings as pm_warn  # noqa: E402
 
