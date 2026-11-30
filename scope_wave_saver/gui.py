@@ -89,17 +89,14 @@ class WaveSaverUI(tk.Tk):
         st.configure("Trig.TLabel", font=(FAM, 11, "bold"), foreground="#0E9BD8")
 
     def _place_window(self):
-        """1920×1080 螢幕：預設約 1920×1040（留工作列）；Windows 再開最大化。"""
+        """2026-11-30 使用者：「LCD 大小改為自動偵測」→ 依偵測到的螢幕大小設 UI 縮放與視窗大小（screenfit），
+        不再寫死 1920×1040；Windows 再開最大化。"""
+        from . import screenfit as SF
+        f, _s, (sw, sh) = SF.apply(self)
         self.update_idletasks()
-        try:
-            sw = int(self.winfo_screenwidth() or 1920)
-            sh = int(self.winfo_screenheight() or 1080)
-        except tk.TclError:
-            sw, sh = 1920, 1080
-        w = 1920 if sw >= 1900 else max(min(sw, 1920), 1280)
-        h = 1040 if sh >= 1080 else max(sh - 40, 720)
+        w, h, mw, mh = SF.geometry(sw, sh, f)
         self.geometry(f"{w}x{h}+0+0")
-        self.minsize(1280, 720)
+        self.minsize(mw, mh)
         try:
             if sys.platform == "win32":
                 self.state("zoomed")
@@ -140,6 +137,10 @@ class WaveSaverUI(tk.Tk):
         self.lb_v = tk.Label(bar, text="已同步", font=(self.fam, 15, "bold"), fg=PASS_C[0], bg=PASS_C[1], width=8)
         self.lb_v.pack(side="right")
         ttk.Label(bar, text="主 / 輔觸發", style="Muted.TLabel").pack(side="right", padx=4)
+        from . import screenfit as SF                    # 11-30 使用者：LCD 大小自動偵測；可手動改（重開生效）
+        self.btn_scale = SF.menubutton(bar, self)
+        self.btn_scale.pack(side="right", padx=(0, 12))
+        Tip(self.btn_scale, lambda: SF.describe(self) + "\n選「自動」= 依螢幕實際像素縮放（1920×1080 = 100 %）；改了重新開啟後生效")
         bar2 = ttk.Frame(self, padding=(10, 0, 10, 2))
         bar2.pack(fill="x")
         self.v_status = tk.StringVar(self, value="連線中…")
@@ -2948,6 +2949,8 @@ def main(argv=None):
         _lc.sim_waves.__defaults__ = tuple(_d)
     # 截圖時用暫時版面檔，避免寫進使用者的 ui_layout.json
     layout = a.layout or ("-" if a.shot else "")
+    from . import screenfit as _SF                       # 11-30：建視窗前宣告 DPI aware → 偵測到的是 LCD 實際像素
+    _SF.dpi_aware()
     app = WaveSaverUI(demo=not a.real, layout=layout)
     if a.folder:
         app.v["folder"].set(a.folder)

@@ -2,6 +2,16 @@
 
 ## 更新紀錄
 
+## 0.004 LCD 大小改為自動偵測（2026-11-30 使用者：「lcd 大小改為自動偵測」）
+
+- 以前視窗寫死 1920×1040、字型固定點數；螢幕不是 1920×1080，或 Windows 顯示比例不是 100 % 時版面會跑掉。
+- 現在開程式時（新模組 `scope_wave_saver/screenfit.py`，做法同 All in Test tool 的 `u2core/uiscale`）：
+  1. 建視窗前宣告 Windows DPI aware → 偵測到的是 LCD 實際像素（125 %／150 % 顯示比例不會被當成 1536×864）。
+  2. UI 縮放 = 實際像素 ÷ 1920×1080（取寬高較小者），夾在 80 %～150 %：1920×1080 = 100 %、2560×1440 = 133 %、4K = 150 %、1366×768 = 80 %（其餘捲動）。
+  3. 視窗大小跟著偵測到的螢幕（寬度用滿、高度留工作列），最小尺寸不超過螢幕；Windows 開最大化。
+- 工具列右邊加「UI 縮放 ▾」（同 All in Test tool 的共用選單）：自動／80…150 %，存 `%APPDATA%\scope_wave_saver\ui_scale.json`，重新開啟後生效；滑鼠停留顯示「偵測到螢幕 W×H → UI xx %」。
+- 驗證：`tests/test_screenfit.py`（倍數、視窗尺寸、手動設定存讀、Tk scaling）；`python -m pytest tests` 91 passed；Xvfb 三種螢幕實際開 GUI：1920×1080 → 100 %、視窗 1920×1040；2560×1440 → 133 %、2560×1387；1366×768 → 80 %、1366×728，三種「UI 縮放 ▾」「▶ 擷取＋存檔」「已同步」都 `winfo_ismapped` = 1、高度 > 0、沒有超出螢幕右緣。**實機 Windows（DPI aware、125 % 顯示比例）未驗證。**
+
 ## 0.003 觸發中、N6705 輸出中顯示流水燈條（2026-11-29 使用者：「Trigger 中 可以UI 秀bar lighting 流水燈」「6705 輸出時也要有bar lighting indicator」）
 
 - 狀態列中間加兩條燈條（用 Autotest 共用元件 `u2core.breathbar.BreathBar`，跟 All in Test tool 同一條）：
