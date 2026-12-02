@@ -1,0 +1,272 @@
+# -*- coding: utf-8 -*-
+"""HTML 報告：版面跟 All in Test tool 一樣（原樣呼叫 Autotest_tool 共用的 u2core.htmlreport.write_summary，
+不改它的格式、不另寫渲染器）。
+
+2026-12-02 使用者：「最後 export html」「Follow all in test report 排版方式」「每次截取不用秀到 html」
+→ 每次擷取結束自動在 run 資料夾產生 `報告.html`（單一檔），工具列「📄 匯出 HTML」可重產。內容：
+  報告表頭（受測裝置 NVMe／陪測儀器 8208HD、6104B、N6705／Linux 測試主機／中控電腦主機板、CPU、記憶體、OS／
+  Test ID、時間）→ 數字卡（存波形、主觸發、強制擷取、認盤）→ ARB 與擷取設定 → Test ID 結果表 → Rail 時序整理表。
+  不放每一次擷取的段落與實圖（波形與實圖在各序號資料夾）。
+資料全部從 run 資料夾讀：run_info.json、summary.csv、TestID_結果.csv、rail_時序整理.csv、各次 info.json。
+"""
+from __future__ import annotations
+
+import csv
+import datetime as _dt
+import glob
+import json
+import os
+import platform
+import subprocess
+import sys
+
+REPORT_NAME = "報告.html"
+
+
+# ------------------------------------------------------------------------------------------ 中控電腦資訊
+def _run(cmd, timeout=4):
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return (r.stdout or "").strip()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _read(p):
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+def _mem_gb():
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return m.ullTotalPhys / 2 ** 30
+        except Exception:  # noqa: BLE001
+            return None
+    for ln in _read("/proc/meminfo").splitlines():
+        if ln.startswith("MemTotal:"):
+            try:
+                return int(ln.split()[1]) / 2 ** 20
+            except (IndexError, ValueError):
+                return None
+    return None
+
+
+def pc_info():
+    """中控電腦：主機名稱、主機板、CPU、記憶體、OS（讀不到寫「—」，不猜）"""
+    board = cpu = ""
+    if sys.platform == "win32":
+        ps = ["powershell", "-NoProfile", "-Command"]
+        board = _run(ps + ["$b=Get-CimInstance Win32_BaseBoard; \"$($b.Manufacturer) $($b.Product)\""])
+        cpu = _run(ps + ["(Get-CimInstance Win32_Processor | Select-Object -First 1).Name"])
+    else:
+        board = " ".join(x for x in (_read("/sys/class/dmi/id/board_vendor"), _read("/sys/class/dmi/id/board_name")) if x)
+        for ln in _read("/proc/cpuinfo").splitlines():
+            if ln.lower().startswith("model name"):
+                cpu = ln.split(":", 1)[-1].strip()
+                break
+    mem = _mem_gb()
+    return {"主機名稱": platform.node() or "—", "主機板": board or "—", "CPU": cpu or platform.processor() or "—",
+            "記憶體": f"{mem:.1f} GB" if mem else "—", "OS": platform.platform() or "—"}
+
+
+# ------------------------------------------------------------------------------------------ 讀檔
+def _table_csv(path):
+    if not os.path.isfile(path):
+        return None, [], []
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        rows = [r for r in csv.reader(f)]
+    note = ""
+    if rows and rows[0] and rows[0][0].startswith("#"):
+        note = rows[0][0].lstrip("# ").strip()
+        rows = rows[1:]
+    return note, (rows[0] if rows else []), rows[1:]
+
+
+def _nvme_dut(caps):
+    """受測裝置：最後一次認到碟的 NVMe（型號／序號／韌體／容量／Link）"""
+    for js in reversed(caps):
+        drv = ((js.get("nvme") or {}).get("drives") or [])
+        if drv:
+            d = drv[0]
+            return [("型號 (mn)", d.get("model") or "—"), ("序號 (sn)", d.get("serial") or "—"), ("韌體 (fr)", d.get("fw") or "—"),
+                    ("容量", d.get("capacity") or "—"), ("PCIe Link", d.get("link") or "—"), ("裝置", d.get("dev") or "—")]
+    return []
+
+
+def _header(info, caps, end):
+    """All in Test 報告表頭同樣的段落：受測裝置／陪測儀器／Linux 測試主機／中控電腦／測試資訊／測試說明"""
+    from u2core import reporthdr as RH
+    inst = info.get("instruments") or {}
+    scopes = [m for m in inst if m != "N6705"]
+    env = [(("示波器" if i == 0 else f"示波器 {i + 1}"), f"{inst[m]}（{'主 MASTER' if i == 0 else '輔 SLAVE'}）")
+           for i, m in enumerate(scopes)]
+    arb = info.get("arb") or {}
+    if "N6705" in inst:
+        env.append(("電源供應器", inst["N6705"] + (f"（ARB {arb['channel']}）" if arb.get("channel") else "")))
+    demo = bool(info.get("demo"))
+    dut = _nvme_dut(caps) or [("受測裝置", "N/A（沒有啟用自動認碟，讀不到 NVMe）")]
+    if demo:
+        dut = [("來源", "模擬模式（非實機值）")] + dut
+    nv = info.get("nvme_host") or {}
+    linux = [("測試主機", nv.get("主機") or RH.NA_LINUX)] + ([("帳號", nv.get("帳號"))] if nv.get("帳號") else [])
+    pc = info.get("pc") or {}
+    board = [("中控電腦", pc.get("主機名稱", "—")), ("主機板", pc.get("主機板", "—")), ("CPU", pc.get("CPU", "—")),
+             ("記憶體", pc.get("記憶體", "—")), ("作業系統 (OS)", pc.get("OS", "—"))]
+    tid = info.get("test_id")
+    nm = str(arb.get("name", ""))
+    nm = nm.split("·", 1)[-1].strip() if tid and nm.startswith("Test ID") else nm
+    rows = [(f"Test ID {tid}", nm) if tid else ("Test ID", arb.get("name") or "—（只擷取，沒有跑 ARB）"),
+            ("模式", "DEMO 模擬" if demo else "實機"), ("測試開始", info.get("start", "")), ("測試結束", end),
+            ("報告產生", _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+            ("工具", "ScopeWaveSaver（Dual Scope with Power Supply Remote）")]
+    guide = [("目的", "N6705 ARB 改變 DUT VIN，兩台示波器（主 8208HD＋輔 6104B）抓上／下電波形，ARB 後 Linux NVMe rescan 確認認盤")]
+    return [("受測裝置（DUT）", dut), (RH.ENV_INST, env), (RH.ENV_LINUX, linux), ("中控電腦（主機板／CPU／記憶體／OS）", board),
+            ("測試資訊（Test ID / 時間 / 版本）", rows), ("測試說明", guide)]
+
+
+def build(run_dir, out=None, log=None):
+    """run 資料夾 → 報告.html（回傳路徑）。版面用 All in Test 共用的 u2core.htmlreport.write_summary（原樣呼叫，不改格式）。
+    2026-12-02 使用者：「每次截取不用秀到 html」→ 不放每一次擷取的段落／實圖，只放表頭、數字卡、Test ID 結果、Rail 時序整理。"""
+    from u2core import htmlreport as HR
+    out = out or os.path.join(run_dir, REPORT_NAME)
+    info = {}
+    try:
+        with open(os.path.join(run_dir, "run_info.json"), encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
+        pass
+    _n, s_head, s_rows = _table_csv(os.path.join(run_dir, "summary.csv"))
+    _n, t_head, t_rows = _table_csv(os.path.join(run_dir, "TestID_結果.csv"))
+    r_note, r_head, r_rows = _table_csv(os.path.join(run_dir, "rail_時序整理.csv"))
+    caps = []
+    for js in sorted(glob.glob(os.path.join(run_dir, "[0-9][0-9][0-9][0-9]_*", "*_info.json"))):
+        try:
+            with open(js, encoding="utf-8") as f:
+                caps.append(json.load(f))
+        except (OSError, ValueError):
+            pass
+    idx = {h: i for i, h in enumerate(s_head)}
+
+    def col(r, name):
+        i = idx.get(name)
+        return r[i] if i is not None and i < len(r) else ""
+    how = [col(r, "觸發方式") for r in s_rows]
+    nv = [col(r, "NVMe 判定") for r in s_rows if col(r, "NVMe 判定")]
+    arb = info.get("arb") or {}
+    if not info.get("test_id") and caps:
+        info["test_id"] = next((j.get("test_id") for j in ((caps[0].get("arb") or {}).get("channels") or []) if j.get("test_id")), None)
+    # 總判定：認盤全 OK／PC recognition 全 PASS = PASS；有異常 = FAIL；都沒有（只存波形）= N/A
+    pcr = [r[6] for r in t_rows if len(r) > 6 and r[6] in ("PASS", "FAIL")]
+    bad = [x for x in nv if x != "OK"] + [x for x in pcr if x == "FAIL"]
+    verdict = "FAIL" if bad else ("PASS" if (nv or pcr) else "N/A")
+    n_miss, n_force = how.count("未觸發（沒存波形）"), how.count("未觸發 → 強制擷取")
+    cards = [("存波形", f"{len(how) - n_miss} 次", ""), ("主觸發", how.count("主觸發"), "pass" if how.count("主觸發") else ""),
+             ("未觸發 → 強制擷取", n_force, "warn" if n_force else ""), ("未觸發（沒存波形）", n_miss, "fail" if n_miss else "")]
+    if nv:
+        cards += [("認盤 OK", nv.count("OK"), "pass"), ("認盤異常", len(nv) - nv.count("OK"), "fail" if len(nv) > nv.count("OK") else "")]
+    sections = [("ARB 與擷取設定", [("ARB", arb.get("name", "—（只擷取）")), ("ARB 通道", arb.get("channel", "")),
+                                   ("ARB 參數", arb.get("params", "")), ("case 數", arb.get("cases", "")),
+                                   ("結束後", arb.get("end", "")), ("主觸發", info.get("trig", "")),
+                                   ("時基", info.get("timebase", "")), ("Δt 參考", info.get("ref", "")),
+                                   ("資料夾", run_dir)])]
+    tables = []
+    if t_rows:
+        tables.append(("Test ID 結果（TestID_結果.csv）", t_head, t_rows,
+                       {"verdict_col": t_head.index("PC recognition") if "PC recognition" in t_head else None, "wrap": {7}}))
+    if r_rows:                                       # CSV 有 20 欄 → 報告收成「平均（最小–最大）」一格，不用橫捲
+        rh = {h: i for i, h in enumerate(r_head)}
+
+        def cell(r, key):
+            g = lambda k: r[rh[k]] if k in rh and rh[k] < len(r) else ""   # noqa: E731
+            m = g(f"{key} 平均 ms")
+            if m in ("", "參考"):
+                return m
+            lo, hi = g(f"{key} 最小 ms"), g(f"{key} 最大 ms")
+            return f"{m}（{lo}～{hi}）" if lo and hi and lo != hi else m
+        rail_rows = [[r[0], f"{r[1]} {r[2]}", cell(r, "Rise time"), cell(r, "Fall time"), cell(r, "Δt 上電"), cell(r, "Δt 下電"),
+                      f"{r[rh['Rise time 次數']]}／{r[rh['Fall time 次數']]}"] for r in r_rows]
+        tables.append(("Rail 時序整理（ms，平均（最小～最大））",
+                       ["rail", "示波器 CH", "Rise time", "Fall time", "Δt 上電", "Δt 下電", "次數 上／下"], rail_rows, {}))
+    # 關鍵量測（摘要頁一眼看懂的幾句；不用讓摘要自己從 Rail 表亂抓）
+    kp = []
+    if nv:
+        badseq = [col(r, "序號") for r in s_rows if col(r, "NVMe 判定") not in ("", "OK")]
+        kp.append(("FAIL" if badseq else "PASS", "自動認碟",
+                   f"{len(nv)} 次 rescan：OK {nv.count('OK')} 次" + (f"，異常 {len(badseq)} 次（序號 {'、'.join(badseq)}）" if badseq else "")))
+    if t_rows and pcr:
+        kp.append(("FAIL" if "FAIL" in pcr else "PASS", "PC recognition",
+                   f"PASS {pcr.count('PASS')}、FAIL {pcr.count('FAIL')}" + (f"、N/A {len(t_rows) - len(pcr)}" if len(t_rows) > len(pcr) else "")))
+    kp.append(("", "觸發", f"主觸發 {how.count('主觸發')} 次、強制擷取 {n_force} 次、沒存波形 {n_miss} 次"))
+    if r_rows:
+        rh = {h: i for i, h in enumerate(r_head)}
+
+        def worst(key, absval=True):
+            best = None
+            for r in r_rows:
+                try:
+                    v = float(r[rh[key]])
+                except (KeyError, ValueError, IndexError):
+                    continue
+                if best is None or (abs(v) if absval else v) > (abs(best[1]) if absval else best[1]):
+                    best = (r[0], v)
+            return best
+        parts = []
+        for key, lab in (("Rise time 平均 ms", "Rise 最慢"), ("Fall time 平均 ms", "Fall 最慢"),
+                         ("Δt 上電 平均 ms", "Δt 上電最大"), ("Δt 下電 平均 ms", "Δt 下電最大")):
+            w = worst(key)
+            if w:
+                parts.append(f"{lab} {w[0]} {w[1]:.3f} ms")
+        if parts:
+            kp.append(("", "Rail 時序（平均）", "；".join(parts)))
+    sp = os.path.join(run_dir, "summary.csv")
+    end = _dt.datetime.fromtimestamp(os.path.getmtime(sp)).strftime("%Y-%m-%d %H:%M:%S") if os.path.isfile(sp) else ""
+    title = (f"Test ID {info['test_id']} · " if info.get("test_id") else "") + "雙示波器 ＋ N6705 波形擷取"
+    HR.write_summary(out, title, page="Dual Scope ＋ N6705", subtitle=arb.get("name") or "只擷取", verdict=verdict,
+                     cards=cards, sections=sections, tables=tables, notes=[r_note] if r_note else [],
+                     header=_header(info, caps, end), embed=True, cases=(), key_points=kp)
+    if log:
+        log(f"📄 HTML 報告 → {out}")
+    return out
+
+
+def run_info(cap):
+    """Capture 開始時的測試資訊 → dict（寫成 run_info.json，報告用）"""
+    c = cap.cfg
+    inst = {}
+    for ln in list(cap.links.values()) + ([cap.psu] if cap.psu is not None else []):
+        dev = getattr(ln, "dev", None)
+        inst[ln.model] = (getattr(dev, "idn", "") if dev is not None else "") or "（未連線）"
+    arb = {}
+    a = c.get("arb") or {}
+    if a.get("chans"):
+        from . import arbtpl as T
+        x = a["chans"][0]
+        d = T.describe(x["tpl"], x["p"])
+        par = {k: v for k, v in d.items() if k not in ("template", "template_name", "test_id", "case", "case_label", "point")}
+        arb = {"name": T.TPL_NAME.get(x["tpl"], x["tpl"]), "channel": f"CH{x['ch']} {x.get('label', '')}".strip(),
+               "params": "　".join(f"{k}={v}" for k, v in par.items() if v not in ("", None)),
+               "cases": a.get("nsweep", 1), "end": "維持最後電壓" if a.get("end") == "keep" else "輸出 OFF"}
+    nv = c.get("nvme") or {}
+    return {"start": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S"), "demo": bool(nv.get("sim")) or any(
+                getattr(getattr(ln, "dev", None), "sim", False) for ln in cap.links.values()),
+            "trig": c.get("trig_text", ""), "timebase": c.get("timebase_text", ""), "ref": c.get("ref", "VIN"),
+            "count": c.get("count"), "arb": arb, "instruments": inst, "pc": pc_info(),
+            "nvme_host": ({"主機": nv.get("host", ""), "帳號": nv.get("user", ""),
+                           "自動 rescan": "開" if nv.get("auto") else "關", "預期 link": nv.get("expect") or "以第一次 OK 為基準"}
+                          if nv.get("on") else None)}

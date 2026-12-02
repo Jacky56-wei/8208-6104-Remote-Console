@@ -16,9 +16,16 @@ U2 = ["u2core", "u2core.alias", "u2core.appdirs", "u2core.autoconn", "u2core.bre
       "u2core.exporter", "u2core.instruments", "u2core.pagetpl", "u2core.robust", "u2core.scope8208",
       "u2core.scopelabel", "u2core.scopesync", "u2core.shared", "u2core.sshui", "u2core.theme", "u2core.ui",
       "u2core.winfix", "u2core.visapool", "u2core.scopeext", "u2core.scopescale", "u2core.timesync",
-      "u2core.arbmodule", "u2core.arbseq",
+      "u2core.arbmodule", "u2core.arbseq", "u2core.arbview",   # 12-02 自訂 ARB 設定頁（ArbPanel／ArbView）
+      "u2core.htmlreport", "u2core.reportlayout", "u2core.reporthdr", "u2core.envphoto", "u2core.excelhtml",
+      "u2core.casepurpose", "u2core.cfgxl", "u2core.meascmp", "u2core.iomap",   # 12-02 HTML 報告（All in Test 同版面）
       "u2core.vinsv", "u2core.resetprofile"]   # 11-29 Test ID 3／5／10／11／12（arbtpl 延遲 import）
-hidden = U2 + ["scope_wave_saver.gui", "scope_wave_saver.capture", "scope_wave_saver.sequencing", "scope_wave_saver.link", "scope_wave_saver.visa", "scope_wave_saver.lecroy", "scope_wave_saver.arbtpl", "scope_wave_saver.n6705", "matplotlib.backends.backend_agg", "matplotlib.backends.backend_tkagg", "PIL.ImageTk", "PIL._tkinter_finder", "pyvisa"]
+hidden = U2 + ["scope_wave_saver.gui", "scope_wave_saver.capture", "scope_wave_saver.sequencing", "scope_wave_saver.link",
+               "scope_wave_saver.visa", "scope_wave_saver.lecroy", "scope_wave_saver.arbtpl", "scope_wave_saver.n6705",
+               "scope_wave_saver.nvmecheck", "scope_wave_saver.nvmehost",          # 12-02 自動認碟（Linux SSH NVMe rescan）
+               "scope_wave_saver.railstat",                                       # 12-02 Rail 時序整理表
+               "paramiko", "matplotlib.backends.backend_agg", "matplotlib.backends.backend_tkagg", "PIL.ImageTk",
+               "PIL._tkinter_finder", "pyvisa"]
 try:
     hidden += collect_submodules("pyvisa_py")
 except Exception:  # noqa: BLE001
@@ -27,9 +34,10 @@ except Exception:  # noqa: BLE001
 a = Analysis(
     ["run_gui.py"],
     pathex=[os.path.abspath("."), TOOL],
-    datas=[(os.path.join("scope_wave_saver", "assets"), os.path.join("scope_wave_saver", "assets"))],
+    datas=[(os.path.join("scope_wave_saver", "assets"), os.path.join("scope_wave_saver", "assets")),
+           (os.path.join(TOOL, "assets", "ssstc_logo_28.png"), "assets")],   # HTML 報告抬頭 logo（u2core.htmlreport._asset）
     hiddenimports=hidden,
-    excludes=["PySide6", "PyQt5", "PyQt6", "scipy", "paramiko", "openpyxl", "pycosmicsdk"],
+    excludes=["PySide6", "PyQt5", "PyQt6", "scipy", "openpyxl", "pycosmicsdk"],   # 12-02：paramiko 要打包（自動認碟 SSH）
     noarchive=False,
 )
 pyz = PYZ(a.pure)

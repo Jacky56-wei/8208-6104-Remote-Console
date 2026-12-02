@@ -230,3 +230,29 @@ def write(w, q, cfg, log=print):
     slots = PM.parse(cfg.get("pm") or [], model, n)
     bad += PM.setup(w, q, slots, PM.inst_max(model), log=log)
     return bad
+
+
+def write_trigger(w, q, role, trig=None, timebase=None):
+    """（12-02 簡化版）⤒ 套用觸發到兩台：只寫時基＋主觸發（或輔 EXT）＋主／輔同步；不動通道、V/div、P1–P24。
+    回傳讀回不符清單。"""
+    bad = []
+    tb = timebase or {}
+    if tb.get("tdiv"):
+        w(f"TIME_DIV {float(tb['tdiv']):.6g}")
+    if tb.get("delay") is not None:
+        w(f"TRIG_DELAY {float(tb['delay']):.6g}")
+    if role == "master":
+        t = trig or {}
+        ch = PM.ch_of(t.get("src"))
+        if ch is None or t.get("level") is None or str(t.get("slope", "")).upper() not in ("POS", "NEG", "EITHER"):
+            raise ValueError(f"觸發設定不完整：{t}")
+        for c in trigger_cmds(ch, t["level"], t["slope"]):
+            w(c)
+        if str(t["slope"]).upper() == "EITHER" and slope_q(q, ch) != "EITHER":
+            w(f'VBS \'app.Acquisition.Trigger.C{ch}.Slope = "Either"\'')
+        if slope_q(q, ch) != str(t["slope"]).upper():
+            bad.append(f"觸發斜率讀回 {slope_q(q, ch)}（要 {t['slope']}）")
+        if t.get("mode") in ("NORM", "AUTO"):
+            w(f"TRIG_MODE {t['mode']}")
+    bad += apply_sync(w, q, role)
+    return bad

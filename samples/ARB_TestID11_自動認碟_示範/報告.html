@@ -1,0 +1,268 @@
+<!doctype html><html lang='zh-Hant'><head><meta charset='utf-8'>
+<meta name='viewport' content='width=device-width,initial-scale=1'>
+<title>Test ID 11 · 雙示波器 ＋ N6705 波形擷取</title><style>
+:root { --blue:#00A0E0; --teal:#67DAD5; --aqua:#ADE2E3; --deep:#0077B3; --tint:#E7F9F8;
+        --ink:#1f2328; --muted:#57606a; --line:#d0d7de; --pass:#1a7f37; --passbg:#dafbe1;
+        --fail:#cf222e; --failbg:#ffebe9; --warn:#9a6700; --warnbg:#fff8c5; }
+* { box-sizing:border-box; }
+body { margin:0; font-family:"Microsoft JhengHei","Noto Sans TC","Segoe UI",sans-serif; color:var(--ink);
+       background:#f6f8fa; font-size:14px; line-height:1.45; }
+header { background:#fff; border-bottom:1px solid var(--line); }
+.hrow { display:flex; align-items:center; gap:14px; padding:12px 24px; flex-wrap:wrap; }
+.hrow img { height:28px; }
+.suite { color:var(--deep); font-weight:700; font-size:17px; overflow-wrap:break-word; }
+.page { color:var(--muted); font-size:15px; overflow-wrap:break-word; }
+.stamp { margin-left:auto; color:var(--muted); font-size:12px; }
+.band { height:6px; background:linear-gradient(var(--blue) 0 33%, var(--teal) 33% 66%, var(--aqua) 66%); }
+main { max-width:1400px; margin:0 auto; padding:20px 24px 40px; overflow-wrap:break-word; word-wrap:break-word; }
+h1 { font-size:22px; margin:0 0 4px; word-wrap:break-word; overflow-wrap:break-word; }
+.sub { color:var(--muted); margin-bottom:16px; }
+.verdict { display:inline-block; font-weight:800; font-size:20px; padding:4px 18px; border-radius:6px;
+           margin-left:10px; vertical-align:middle; }
+.verdict.pass { background:var(--pass); color:#fff; } .verdict.fail { background:var(--fail); color:#fff; }
+.verdict.warn { background:var(--warn); color:#fff; } .verdict.na { background:#EAEEF2; color:#57606a; }
+.cards { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; margin:14px 0 20px; }
+.card { background:#fff; border:1px solid var(--line); border-top:4px solid var(--blue); border-radius:6px;
+        padding:10px 14px; }
+.card .k { color:var(--muted); font-size:12px; } .card .v { font-size:22px; font-weight:700; }
+.card.pass { border-top-color:var(--pass); } .card.pass .v { color:var(--pass); }
+.card.fail { border-top-color:var(--fail); } .card.fail .v { color:var(--fail); }
+.card.warn { border-top-color:#bf8700; } .card.warn .v { color:var(--warn); }
+section { background:#fff; border:1px solid var(--line); border-radius:6px; margin:0 0 16px; }
+section h2 { font-size:15px; margin:0; padding:9px 14px; color:var(--deep); background:var(--tint);
+             border-bottom:1px solid var(--aqua); border-radius:6px 6px 0 0; }
+.kv { display:grid; grid-template-columns:repeat(auto-fit,minmax(420px,1fr)); }
+.kv div { display:flex; gap:10px; padding:6px 14px; border-bottom:1px solid #eaeef2; overflow-wrap:break-word; word-break:break-word; }
+.kv b { min-width:170px; color:var(--muted); font-weight:600; }
+.kv div.fail { background:var(--failbg); box-shadow:inset 3px 0 0 var(--fail); }
+.kv div.fail b, .kv div.fail span { color:var(--fail); font-weight:700; }
+.rpthdr h3 { font-size:13px; margin:0; padding:6px 14px; color:var(--deep); background:#f6f8fa; border-bottom:1px solid #eaeef2; }
+.rpthdr-fold { border-bottom:1px solid #eaeef2; }
+.rpthdr-fold>summary { font-size:13px; margin:0; padding:6px 14px; color:var(--deep); background:#f6f8fa; cursor:pointer; list-style:revert; }
+.tw { overflow-x:auto; }
+table { border-collapse:collapse; width:100%; font-size:13px; }
+th { background:#f6f8fa; text-align:left; padding:6px 8px; border-bottom:2px solid var(--aqua); white-space:nowrap;
+     position:sticky; top:0; }
+td { padding:5px 8px; border-bottom:1px solid #eaeef2; vertical-align:top; white-space:nowrap; }
+td.wrap { white-space:pre-wrap; min-width:260px; max-width:560px; }
+tr.fail td { background:var(--failbg); }
+tr.fail td:first-child { box-shadow:inset 3px 0 0 var(--fail); }
+.b { display:inline-block; padding:0 8px; border-radius:10px; font-weight:700; font-size:12px; white-space:nowrap;
+      background:#eaeef2; color:#57606a; }   /* 11-26 擁有者「全部解除讓你統一版面」：只記錄／其他狀態也是標籤、不拆行 */
+.b.PASS { background:var(--passbg); color:var(--pass); } .b.FAIL { background:var(--failbg); color:var(--fail); }
+.b.ABORT, .b.N\/A { background:var(--warnbg); color:var(--warn); }
+.filter { padding:8px 14px; display:flex; gap:8px; align-items:center; border-bottom:1px solid #eaeef2; }
+.filter button { border:1px solid var(--line); background:#fff; border-radius:4px; padding:3px 10px; cursor:pointer; }
+.filter button.on { background:var(--blue); color:#fff; border-color:var(--blue); }
+.gal { display:grid; grid-template-columns:repeat(auto-fill,minmax(420px,1fr)); gap:12px; padding:12px 14px; }
+.case .shot { margin:8px 0 0; border:1px solid var(--line); border-radius:4px; background:#fff; max-width:1100px; }
+.case .shot img { width:100%; display:block; } .case .shot figcaption { padding:4px 8px; color:#57606a; font-size:12px; }
+.case .links { margin-top:6px; font-size:13px; }
+details.tbl > summary { cursor:pointer; list-style:revert; font-weight:600; font-size:15px; color:var(--deep, #0b5e75); padding:8px 12px; }
+figure.tblimg { margin:8px 12px; max-width:1100px; } figure.tblimg img { max-width:100%; display:block; }
+figure.tblimg figcaption { color:#57606a; font-size:12px; padding:4px 0; }
+details.case { background:#fff; border:1px solid var(--line); border-radius:6px; margin:0 0 16px; padding-bottom:6px; }
+details.case > summary { cursor:pointer; list-style:revert; padding:9px 14px; color:var(--deep); background:var(--tint);
+                         border-bottom:1px solid var(--aqua); border-radius:6px 6px 0 0; }
+details.case:not([open]) > summary { border-bottom:0; border-radius:6px; }
+details.case > summary h2 { display:inline; font-size:15px; margin:0; }
+details.case > details.shots, details.case > .links, details.case > .mcmp { margin:8px 14px; }
+pre.log { background:#F6F8FA; border:1px solid var(--line); border-radius:4px; padding:8px; font-size:12px;
+          white-space:pre-wrap; max-height:420px; overflow:auto; }
+.gal figure { margin:0; border:1px solid var(--line); border-radius:4px; overflow:hidden; background:#fff; }
+.gal figure.hit { outline:3px solid #f0883e; } a.jump { font-weight:600; }
+details.case.hit > summary { outline:2px solid #f0883e; border-radius:4px; }
+.gal img { width:100%; display:block; }
+.gal figcaption { font-size:12px; padding:4px 8px; color:var(--muted); }
+.concl ul { list-style:none; margin:0; padding:8px 14px; }
+.concl li { padding:5px 0 5px 26px; position:relative; border-bottom:1px solid #eaeef2; }
+.concl li:last-child { border-bottom:0; }
+.concl li::before { position:absolute; left:2px; top:4px; font-weight:800; }
+.concl li.pass::before { content:"✓"; color:var(--pass); } .concl li.fail::before { content:"✗"; color:var(--fail); }
+.concl li.warn::before { content:"!"; color:var(--warn); } .concl li.info::before { content:"•"; color:var(--deep); }
+.concl li.fail { color:var(--fail); font-weight:600; }
+.concl li a { color:inherit; text-decoration:underline; cursor:pointer; }
+.concl-tb td { white-space:normal; overflow-wrap:anywhere; } .concl-tb td.cv { white-space:nowrap; font-weight:800; }
+.concl-tb tr.pass td.cv { color:var(--pass); } .concl-tb tr.fail td { background:var(--failbg); color:var(--fail); }
+.concl-tb tr.fail td.cv { box-shadow:inset 3px 0 0 var(--fail); } .concl-tb tr.warn td.cv { color:var(--warn); }
+.concl-tb tr.info td.cv { color:var(--deep); } .concl-tb a { color:inherit; text-decoration:underline; cursor:pointer; }
+.concl-tb th:nth-child(1) { width:70px; } .concl-tb th:nth-child(2) { width:22%; }
+ul.notes { margin:0; padding:10px 14px 10px 32px; }
+footer { color:var(--muted); font-size:12px; text-align:center; padding:12px; }
+@media print { body { background:#fff; } .filter { display:none; } section { break-inside:avoid; } }
+</style><script>
+function jumpTo(id) {
+  var el = document.getElementById(id);
+  if (!el) { return true; }
+  if (el.tagName === 'DETAILS') { el.open = true; }   // 11-19：目標本身是 case（details）→ 直接展開
+  for (var p = el.parentNode; p; p = p.parentNode) { if (p.tagName === 'DETAILS') { p.open = true; } }
+  var go = function () { el.scrollIntoView({block: 'center'}); };
+  go(); setTimeout(go, 300); setTimeout(go, 900);   // 圖片延遲載入會讓版面下移 → 再對準
+  el.classList.add('hit'); setTimeout(function () { el.classList.remove('hit'); }, 2500);
+  return false;
+}
+function flt(id, mode, btn) {
+  document.querySelectorAll('#' + id + ' tbody tr').forEach(function (tr) {
+    tr.style.display = (mode === 'all' || tr.classList.contains('fail')) ? '' : 'none';
+  });
+  btn.parentNode.querySelectorAll('button').forEach(function (b) { b.classList.remove('on'); });
+  btn.classList.add('on');
+}
+// 11-15 使用者核准（單一範圍）：點報告內的圖 → 同一頁全螢幕放大；Esc／點一下關閉。內嵌圖片的單一檔也能用。
+// 只加互動：不改 CSS 版面、段落順序、表格與列印（列印前自動關閉）。Ctrl／中鍵點圖庫照舊開原圖分頁。
+(function () {
+  var ov = null;
+  function close() { if (ov) { ov.remove(); ov = null; document.body.style.overflow = ''; } }
+  function open(src) {
+    close();
+    ov = document.createElement('div');
+    ov.className = 'imgzoom';
+    ov.setAttribute('style', 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.88);display:flex;' +
+      'align-items:center;justify-content:center;cursor:zoom-out;padding:12px;box-sizing:border-box');
+    var im = document.createElement('img');
+    im.src = src;
+    im.setAttribute('style', 'width:100%;height:100%;object-fit:contain');
+    ov.appendChild(im);
+    ov.addEventListener('click', close);
+    document.body.appendChild(ov);
+    document.body.style.overflow = 'hidden';
+  }
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || t.tagName !== 'IMG' || !t.closest('figure') || e.ctrlKey || e.metaKey || e.shiftKey || e.button) { return; }
+    e.preventDefault();
+    open(t.currentSrc || t.src);
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { close(); } });
+  window.addEventListener('beforeprint', close);
+  document.addEventListener('DOMContentLoaded', function () {
+    document.querySelectorAll('figure img').forEach(function (im) { im.style.cursor = 'zoom-in'; });
+  });
+})();
+</script><style>
+#report-summary,#report-evidence{box-sizing:border-box}
+#report-summary{max-width:1050px;margin:20px auto;padding:20px;background:white;color:#202b33;
+font:14px/1.6 'Microsoft JhengHei','Segoe UI',sans-serif;border:1px solid #cbd5df;border-radius:8px}
+#report-summary h1,#report-summary h2{color:#1f2328}#report-summary .verdict{display:inline-block;font-weight:800;font-size:20px;padding:4px 18px;border-radius:6px;margin-left:10px}#report-summary .verdict.pass{background:#1a7f37;color:#fff}#report-summary .verdict.fail{background:#cf222e;color:#fff}#report-summary .verdict.warn{background:#9a6700;color:#fff}#report-summary .verdict.na{background:#EAEEF2;color:#57606a}#report-summary h1{font-size:23px;margin:0 0 6px}#report-summary h2{font-size:16px;margin:18px 0 6px}
+#report-summary .summary-condition{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:4px 14px}
+#report-summary p,#report-summary li{margin:5px 0;overflow-wrap:anywhere}
+#report-summary .summary-warning{background:#fff4d6;border-left:4px solid #b36b00;padding:8px 12px}
+#report-summary .summary-stats{padding:8px;background:#e7f9f8}
+#report-summary .summary-metric{border-bottom:1px solid #ddd;padding:5px 0}
+#report-summary .sum-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#report-summary .sum-top h1{margin:0}
+#report-summary .sum-sub{color:#57606a;margin:0 0 4px;font-size:12px}#report-summary .sum-meta{color:#24292f;background:#f6f8fa;padding:6px 10px;border-radius:6px}
+#report-summary .chip{display:inline-block;margin:0 8px 4px 0;padding:3px 12px;border-radius:12px;font-weight:700;background:#eaeef2;color:#57606a}
+#report-summary .chip.pass{background:#dafbe1;color:#1a7f37}#report-summary .chip.fail{background:#ffebe9;color:#cf222e}
+#report-summary .chip.error,#report-summary .chip.aborted{background:#fff4d6;color:#9a6700}
+#report-summary .sum-hot li{color:#cf222e}#report-summary .sum-ok{color:#1a7f37}#report-summary .sum-na{color:#57606a;font-size:13px}
+#report-summary .sum-tb{border-collapse:collapse;width:100%}#report-summary .sum-tb th,#report-summary .sum-tb td{border-bottom:1px solid #eaeef2;padding:4px 8px;text-align:left;vertical-align:top}
+#report-summary .sum-tb th{width:30%;color:#57606a;font-weight:600;white-space:normal}
+#report-summary .sum-tb td{white-space:normal;overflow-wrap:anywhere}
+/* 11-26 擁有者「全部解除讓你統一版面」：摘要表不受原報告／品牌 CSS 的 th/td 影響，各報告同一個樣子 */
+#report-summary .sum-tb th,#report-summary .sum-tb td{background:transparent!important;border:0!important;border-bottom:1px solid #eaeef2!important;padding:4px 8px!important;font-size:13px!important;position:static!important}
+#report-summary .sum-tb th{background:#f6f8fa!important}
+#report-summary .key-pt th{width:22%}#report-summary .key-pt td{font-size:15px}
+#report-summary .sum-more{margin-top:14px;border:1px solid #d0d7de;border-radius:6px;padding:6px 10px}#report-summary .sum-more>summary{cursor:pointer;color:#0969da;font-weight:600}
+#report-summary nav{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px}
+#report-summary button{padding:6px 10px;cursor:pointer}
+#report-evidence{margin:20px auto;max-width:1500px;border:1px solid #bbb;padding:10px;background:white;overflow-x:auto}
+#report-summary{overflow-x:auto}
+/* 2026-11-24 擁有者：所有 report html 都不能超出版面 → 長文字儲存格自動換行（數字短，照樣一行）；真的放不下才在框內捲動 */
+#report-evidence td,#report-evidence th{white-space:normal;overflow-wrap:break-word}
+#report-evidence th{min-width:5em}
+#report-evidence img,#report-summary img{max-width:100%}
+#report-evidence>summary{cursor:pointer;font-weight:bold;color:#0077b3;padding:10px}
+@media print{
+ body{background:white!important;margin:0!important}
+ #report-summary{border:0;margin:0;padding:8px;font-size:11px;max-width:none}
+ #report-summary nav{display:none}#report-summary h1{font-size:19px}#report-summary h2{font-size:13px}
+ body:not(.print-evidence) #report-evidence{display:none!important}
+ body.print-evidence #report-evidence{break-before:page}
+}
+</style></head><body data-allintest-layout="summary-v1"><article id="report-summary">
+<div class='sum-top'><h1>Test ID 11 · 雙示波器 ＋ N6705 波形擷取</h1><span class='verdict fail'>FAIL</span></div>
+<p class='sum-meta'>Test ID 11 · Instant ON/OFF｜型號 (mn)：DEMO SSD 3840GB｜序號 (sn)：SIM-NVME-0001｜韌體 (fr)：1.00｜測試開始：2026-12-02 18:04:34</p>
+<p class='summary-warning'>DEMO／模擬資料，不是實機驗收</p>
+<h2>結果</h2><p class='summary-stats'><span class='chip pass'>PASS 4</span><span class='chip fail'>FAIL 2</span></p>
+<h2>關鍵量測</h2><table class='sum-tb key-pt'>
+<tr><th>自動認碟</th><td><span class='chip fail'>FAIL</span>6 次 rescan：OK 4 次，異常 2 次（序號 3、6）</td></tr>
+<tr><th>PC recognition</th><td><span class='chip fail'>FAIL</span>PASS 4、FAIL 2、N/A 4</td></tr>
+<tr><th>觸發</th><td>主觸發 6 次、強制擷取 0 次、沒存波形 0 次</td></tr>
+<tr><th>Rail 時序（平均）</th><td>Fall 最慢 NFIO 0.241 ms；Δt 下電最大 CORE 1.622 ms</td></tr>
+</table>
+<details class='sum-more'><summary>測試說明、測試條件</summary><h3>測試說明</h3><p><b>目的：</b>N6705 ARB 改變 DUT VIN，兩台示波器（主 8208HD＋輔 6104B）抓上／下電波形，ARB 後 Linux NVMe rescan 確認認盤</p><h3>關鍵測試條件</h3><div class='summary-condition'><p><b>模式：</b>DEMO 模擬</p><p><b>型號 (mn)：</b>DEMO SSD 3840GB</p><p><b>序號 (sn)：</b>SIM-NVME-0001</p></div></details>
+<nav><a href='#report-evidence' onclick="document.getElementById('report-evidence').open=true">展開完整附錄（全部表格、波形、紀錄）</a>
+<button type='button' onclick="document.body.classList.remove('print-evidence');window.print()">列印重點摘要</button>
+<button type='button' onclick="document.getElementById('report-evidence').open=true;document.body.classList.add('print-evidence');window.print();document.body.classList.remove('print-evidence')">列印摘要＋附錄</button></nav>
+</article>
+<details id='report-evidence'><summary>完整證據附錄：展開原報告全部內容</summary>
+<div class='evidence-original'>
+<header><div class='hrow'>
+<img src='data:image/png;base64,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' alt='SSSTC'>
+<span class='suite'>SSD 自動化測試平台</span>
+<span class='page'>·&nbsp; Dual Scope ＋ N6705</span>
+<span class='stamp'>產生時間 2026-12-02 18:05:01</span></div><div class='band'></div></header><main>
+<h1>Test ID 11 · 雙示波器 ＋ N6705 波形擷取<span class='verdict fail'>FAIL</span></h1>
+<div class='sub'>2026-12-02 · Test ID 11 · Instant ON/OFF</div>
+<section class='rpthdr'><h2>報告表頭</h2>
+<h3>受測裝置（DUT）</h3><div class='kv'><div><b>來源</b><span>模擬模式（非實機值）</span></div><div><b>型號 (mn)</b><span>DEMO SSD 3840GB</span></div><div><b>序號 (sn)</b><span>SIM-NVME-0001</span></div><div><b>韌體 (fr)</b><span>1.00</span></div><div><b>容量</b><span>3,840,755,982,336 bytes（3.84 TB）</span></div><div><b>PCIe Link</b><span>32GT/s x4</span></div><div><b>裝置</b><span>/dev/nvme0n1</span></div></div>
+<h3>陪測儀器</h3><div class='kv'><div><b>示波器</b><span>LECROY,WR8208HD,SIM0000,MAUI (模擬)（主 MASTER）</span></div><div><b>示波器 2</b><span>LECROY,HDO6104B,SIM0000,MAUI (模擬)（輔 SLAVE）</span></div><div><b>電源供應器</b><span>Keysight Technologies,N6705C,SIM00000,(模擬)（ARB CH3 VIN 12V）</span></div></div>
+<h3>Linux 測試主機</h3><div class='kv'><div><b>測試主機</b><span>10.0.0.50</span></div><div><b>帳號</b><span>root</span></div></div>
+<h3>中控電腦（主機板／CPU／記憶體／OS）</h3><div class='kv'><div><b>中控電腦</b><span>vm</span></div><div><b>主機板</b><span>—</span></div><div><b>CPU</b><span>Intel(R) Xeon(R) Processor @ 2.10GHz</span></div><div><b>記憶體</b><span>7.8 GB</span></div><div><b>作業系統 (OS)</b><span>Linux-6.18.44-fc-v1098-x86_64-with-glibc2.39</span></div></div>
+<h3>測試資訊（Test ID / 時間 / 版本）</h3><div class='kv'><div><b>Test ID 11</b><span>Instant ON/OFF</span></div><div><b>模式</b><span>DEMO 模擬</span></div><div><b>測試開始</b><span>2026-12-02 18:04:34</span></div><div><b>測試結束</b><span>2026-12-02 18:05:01</span></div><div><b>報告產生</b><span>2026-12-02 18:05:01</span></div><div><b>工具</b><span>ScopeWaveSaver（Dual Scope with Power Supply Remote）</span></div></div>
+<h3>測試說明</h3><div class='kv'><div><b>目的</b><span>N6705 ARB 改變 DUT VIN，兩台示波器（主 8208HD＋輔 6104B）抓上／下電波形，ARB 後 Linux NVMe rescan 確認認盤</span></div></div>
+</section>
+<section id='env-photos' class='envphoto'>
+<style>section.envphoto .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(420px,1fr));gap:12px;padding:12px 14px}section.envphoto figure{margin:0;border:1px solid #d0d7de;border-radius:4px;overflow:hidden;background:#fff}section.envphoto img{width:100%;display:block}section.envphoto figcaption{font-size:12px;padding:4px 8px;color:#57606a}section.envphoto figure.wiring{grid-column:1/-1;max-width:1240px}section.envphoto .envph{min-height:180px;border:1px dashed #c5ccd3;background:#f6f8fa;display:flex;align-items:center;justify-content:center;color:#8a9096;margin:12px 14px;padding:16px;text-align:center;font-size:14px;font-weight:600}</style>
+<h2>測試環境照片</h2>
+<div class='envph'>未提供測試環境照片（可於 UI 加入後重新產生報告）</div>
+</section>
+
+<div class='cards'>
+<div class='card '><div class='k'>存波形</div><div class='v'>6 次</div></div>
+<div class='card pass'><div class='k'>主觸發</div><div class='v'>6</div></div>
+<div class='card '><div class='k'>未觸發 → 強制擷取</div><div class='v'>0</div></div>
+<div class='card '><div class='k'>未觸發（沒存波形）</div><div class='v'>0</div></div>
+<div class='card pass'><div class='k'>認盤 OK</div><div class='v'>4</div></div>
+<div class='card fail'><div class='k'>認盤異常</div><div class='v'>2</div></div>
+</div>
+<section><h2>ARB 與擷取設定</h2><div class='kv'>
+<div><b>ARB</b><span>Test ID 11 · Instant ON/OFF</span></div>
+<div><b>ARB 通道</b><span>CH3 VIN 12V</span></div>
+<div><b>ARB 參數</b><span>vin=12　t=10/20/30/40/150/250　off=2s</span></div>
+<div><b>case 數</b><span>6</span></div>
+<div><b>結束後</b><span>輸出 OFF</span></div>
+<div><b>主觸發</b><span>觸發：主 C8 NEG 0.9 V → Aux Out → 輔 EXT</span></div>
+<div><b>時基</b><span>0.001 s/div、Delay -0.003 s</span></div>
+<div><b>Δt 參考</b><span>VIN</span></div>
+<div><b>資料夾</b><span>/tmp/smp/DUT1_20261202_180434_連續</span></div>
+</div></section>
+<section><h2>Test ID 結果（TestID_結果.csv）（6 筆）</h2>
+<div class='filter'>顯示：<button class='on' onclick="flt('t0','all',this)">全部</button><button onclick="flt('t0','fail',this)">只看 FAIL（2）</button></div>
+<div class='tw'><table id='t0'><thead><tr><th>序號</th><th>Test ID</th><th>Case</th><th>條件</th><th>Point</th><th>觸發</th><th>PC recognition</th><th>Notes</th><th>資料夾</th></tr></thead><tbody>
+<tr><td>1</td><td>Test ID 11</td><td>1</td><td>t 10 ms</td><td>Immediate after ON (1)</td><td>主觸發</td><td><span class='b PASS'>PASS</span></td><td class="wrap"></td><td>0001_180437</td></tr>
+<tr><td>2</td><td>Test ID 11</td><td>2</td><td>t 20 ms</td><td>Immediate after ON (2)</td><td>主觸發</td><td><span class='b PASS'>PASS</span></td><td class="wrap"></td><td>0002_180440</td></tr>
+<tr class="fail"><td>3</td><td>Test ID 11</td><td>3</td><td>t 30 ms</td><td>PLP IC Trickle pre-charge</td><td>主觸發</td><td><span class='b FAIL'>FAIL</span></td><td class="wrap">掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）</td><td>0003_180444</td></tr>
+<tr><td>4</td><td>Test ID 11</td><td>4</td><td>t 40 ms</td><td>PLP IC Charge in boost switch mode (1)</td><td>主觸發</td><td><span class='b PASS'>PASS</span></td><td class="wrap"></td><td>0004_180450</td></tr>
+<tr><td>5</td><td>Test ID 11</td><td>5</td><td>t 150 ms</td><td>PLP IC Charge in boost switch mode (2)</td><td>主觸發</td><td><span class='b PASS'>PASS</span></td><td class="wrap"></td><td>0005_180454</td></tr>
+<tr class="fail"><td>6</td><td>Test ID 11</td><td>6</td><td>t 250 ms</td><td>After PLP IC Charge VSTOR</td><td>主觸發</td><td><span class='b FAIL'>FAIL</span></td><td class="wrap">掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）</td><td>0006_180458</td></tr>
+</tbody></table></div>
+</section>
+<section><h2>Rail 時序整理（ms，平均（最小～最大））（12 筆）</h2>
+<div class='tw'><table id='t1'><thead><tr><th>rail</th><th>示波器 CH</th><th>Rise time</th><th>Fall time</th><th>Δt 上電</th><th>Δt 下電</th><th>次數 上／下</th></tr></thead><tbody>
+<tr><td>VIN</td><td>6104B C1</td><td></td><td>0.0040</td><td>參考</td><td>參考</td><td>0／6</td></tr>
+<tr><td>VBUS</td><td>6104B C2</td><td></td><td>0.0040</td><td></td><td>0.2500</td><td>0／6</td></tr>
+<tr><td>IBUS</td><td>6104B C4</td><td></td><td>0.2403（0.2348～0.2436）</td><td></td><td></td><td>0／6</td></tr>
+<tr><td>BUSPG</td><td>6104B C3</td><td></td><td>0.0040</td><td></td><td>0.0210</td><td>0／6</td></tr>
+<tr><td>CORE</td><td>8208HD C1</td><td></td><td>0.2385（0.2383～0.2386）</td><td></td><td>1.6223（1.6221～1.6224）</td><td>0／6</td></tr>
+<tr><td>DDRVPP</td><td>8208HD C2</td><td></td><td>0.2387（0.2386～0.2388）</td><td></td><td>1.4020（1.4019～1.4020）</td><td>0／6</td></tr>
+<tr><td>GPIO</td><td>8208HD C3</td><td></td><td>0.2392（0.2391～0.2395）</td><td></td><td>1.1816（1.1814～1.1816）</td><td>0／6</td></tr>
+<tr><td>DDRIO</td><td>8208HD C4</td><td></td><td>0.2385（0.2384～0.2386）</td><td></td><td>0.9621（0.9621～0.9622）</td><td>0／6</td></tr>
+<tr><td>PHYIO</td><td>8208HD C5</td><td></td><td>0.2398（0.2397～0.2399）</td><td></td><td>0.7410（0.7409～0.7411）</td><td>0／6</td></tr>
+<tr><td>NFIO</td><td>8208HD C6</td><td></td><td>0.2414（0.2413～0.2415）</td><td></td><td>0.5196（0.5196～0.5197）</td><td>0／6</td></tr>
+<tr><td>NFCORE</td><td>8208HD C7</td><td></td><td>0.2395（0.2394～0.2397）</td><td></td><td>0.3012（0.3011～0.3014）</td><td>0／6</td></tr>
+<tr><td>RSTn</td><td>8208HD C8</td><td></td><td>0.0040</td><td></td><td>0.0510</td><td>0／6</td></tr>
+</tbody></table></div>
+</section>
+<footer>SSD 自動化測試平台 · 詳細數據請看同資料夾的 Excel 報告 / 波形 CSV</footer></main></div></details>
+</body></html>

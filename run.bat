@@ -18,6 +18,8 @@ if not exist ".venv\Scripts\python.exe" goto :fail
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 if errorlevel 1 goto :fail
 :venv_ok
+rem 2026-12-02: paramiko added (auto NVMe rescan over SSH); an old .venv gets it here
+".venv\Scripts\python.exe" -c "import paramiko" 1>nul 2>nul || ".venv\Scripts\python.exe" -m pip install -r requirements.txt
 ".venv\Scripts\python.exe" -m scope_wave_saver.gui %*
 if errorlevel 1 goto :fail
 exit /b 0

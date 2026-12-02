@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""8208HD（MASTER）＋ 6104B（SLAVE）雙示波器波形工具（UI 原型；照 All in Test tool 的連線方式與版型）
+"""8208HD（MASTER）＋ 6104B（SLAVE）雙示波器波形工具＋ N6705 ARB ＋ 自動認碟（v2.0 簡化版）
 
-    python -m scope_wave_saver.gui   （--view merge = 開在合一張分頁）
+    python -m scope_wave_saver.gui   （--demo = 示範模式）
 """
-__version__ = "0.1.0"
+__version__ = "2.0.0"

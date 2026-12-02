@@ -23,7 +23,8 @@ from __future__ import annotations
 TEMPLATES = [("NONE", "不使用"), ("RAMP", "Ramp（上升 / 下降）"), ("BROWNOUT", "Brownout margin（掉電壓）"),
              ("ONOFFON", "Instant ON-OFF-ON"),
              ("SV3", "Test ID 3 · Voltage ramp"), ("SV5", "Test ID 5 · Reset IC"), ("SV10", "Test ID 10 · Voltage margin"),
-             ("SV11", "Test ID 11 · Instant ON/OFF"), ("SV12", "Test ID 12 · Brownout")]
+             ("SV11", "Test ID 11 · Instant ON/OFF"), ("SV12", "Test ID 12 · Brownout"),
+             ("CUSTOM", "自訂 ARB（N6705 全形狀）")]
 TPL_NAME = dict(TEMPLATES)
 
 # (key, 顯示, 預設, 單位, 可掃描)
@@ -56,6 +57,10 @@ FIELDS = {
              ("cyc", "Cycle 次數", "10", "n", False)],
 }
 TESTIDS = ("SV3", "SV5", "SV10", "SV11", "SV12")
+# 2026-12-02 使用者：「做一個 6705 ARB 設定頁面 不局限 test id」→ CUSTOM：參數 p = {"cfg": ArbConfig.to_dict()}，
+#   由 GUI 的 N6705 ARB 設定頁（u2core.arbmodule.ArbPanel：Step／Ramp／Staircase／Pulse／Trapezoid／Sine／Exp／
+#   User Defined／Constant Dwell／Sequence，與 N6705 前面板 Arb Selection 相同）編輯；一次 ARB = 一次擷取。
+FIELDS["CUSTOM"] = []
 # 主觸發斜率（C8 RSTn）：Ramp／Reset 階梯上下都有 → Either；其他 → Falling（沒掉 reset → 強制擷取）
 TID_SLOPE = {"SV3": "EITHER", "SV5": "EITHER", "SV10": "NEG", "SV11": "NEG", "SV12": "NEG"}
 ID11_NA_NOTE = "N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑"
@@ -171,7 +176,27 @@ def tid_cases(tpl, p):
     return out
 
 
+def custom_cfg(p, ch=None, name=""):
+    """CUSTOM 參數 → ArbConfig（通道以 GUI 選的輸出通道為準；連續模式不能配擷取 → ValueError）"""
+    AM = _AM()
+    d = (p or {}).get("cfg")
+    if not d:
+        raise ValueError("自訂 ARB 還沒設定")
+    c = d.copy() if isinstance(d, AM.ArbConfig) else AM.ArbConfig.from_dict(d)
+    if c.shape == "NONE":
+        raise ValueError("自訂 ARB 形狀是「不使用」")
+    if c.continuous:
+        raise ValueError("自訂 ARB 是 Continuous（連續）：擷取要知道 ARB 長度，請改 Repeat Count")
+    if ch is not None:
+        c.channel = int(ch)
+    if name:
+        c.name = name
+    return c
+
+
 def n_sweep(tpl, p):
+    if tpl == "CUSTOM":
+        return 1
     if tpl in TESTIDS:
         return max(1, len(tid_cases(tpl, p)))
     for k, _lb, _d, _u, sw in FIELDS.get(tpl, []):
@@ -198,6 +223,8 @@ def sweep_label(tpl, p, idx):
 def build(tpl, p, ch=1, idx=None, name=""):
     """範本 ＋ 參數 → ArbConfig。idx = 掃描第幾個值（None = 全部串在同一個 ARB）"""
     AM = _AM()
+    if tpl == "CUSTOM":
+        return custom_cfg(p, ch=ch, name=name)
     if tpl in TESTIDS:                                 # Test ID：一個 case 一次 ARB（idx None → 第 1 個 case）
         cs = tid_cases(tpl, p)
         if not cs:
@@ -245,6 +272,19 @@ def describe(tpl, p, idx=None):
     """info.json / summary 用的參數說明"""
     d = {"template": tpl, "template_name": TPL_NAME.get(tpl, tpl)}
     d.update({k: str(p.get(k, "")) for k, *_r in FIELDS.get(tpl, [])})
+    if tpl == "CUSTOM":
+        try:
+            AM = _AM()
+            c = custom_cfg(p)
+            d["shape"] = AM.SHAPE_NAME.get(c.shape, c.shape)
+            if c.shape in AM.PARAMS:
+                d["params"] = " ".join(f"{k}={v:g}" if isinstance(v, (int, float)) else f"{k}={v}"
+                                       for k, v in c.shape_params().items())
+            else:
+                d["points"] = len(AM.to_udef(c))
+            d.update({"repeat": c.repeat, "after": "Last Arb Value" if c.last_value else f"DC {c.dc_value:g}"})
+        except Exception as e:  # noqa: BLE001
+            d["error"] = str(e)
     if idx is not None and n_sweep(tpl, p) > 1:
         d["sweep"] = sweep_label(tpl, p, idx)
     if tpl in TESTIDS:
