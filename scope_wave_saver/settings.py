@@ -84,10 +84,11 @@ def apply_sync(w, q, role):
             pass
     # 12-02 實機：6104 跳「Reference clock unlock」— All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），
     # 本工具不接 10 MHz（只用 Aux Out → EXT 觸發）→ 兩台都設回 Internal
+    # 實機：每次連線都寫一次 ReferenceClock，6104 會在 1 s 內 USB 斷線（VI_ERROR_NCIC）、重連又寫又斷 → 只在讀回是 EXT 時才寫
     try:
-        w(f"VBS '{REF_VBS} = \"INT\"'")
         if "EXT" in _vbs(q(f"VBS? 'return={REF_VBS}'")).upper():
-            bad.append("參考時脈還是 External（Timebase → Clock Source 選 Internal）")
+            w(f"VBS '{REF_VBS} = \"INT\"'")
+            bad.append("參考時脈原本是 External，已改成 Internal（示波器可能會短暫斷線後自動重連）")
     except Exception:  # noqa: BLE001
         pass
     return bad

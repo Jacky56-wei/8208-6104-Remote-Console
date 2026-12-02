@@ -7,7 +7,7 @@
 - **N6705 每 11 s 斷線的真正原因**：這台 N6705C 的 CH1 是 **Double Wide** 模組（佔 CH1＋CH2 兩格），CH4 是電子負載；問 `OUTP? (@2)` 不回應，`SYST:CHAN:LIST?` 也不回應（§0.007 的改法沒用）。改成燈條每個通道最多等 2 s、沒回應的通道記下來以後不再問、清掉 VISA 緩衝，**不再把整條連線判成斷線**；燈條讀不到不影響擷取／ARB。
 - **8208HD 通道名稱沒變**（使用者：「8208 ch name 沒改」「6104 是有變的」）：原本寫 Alias 後不檢查就回報 OK。改成寫完 `VBS? 'return=app.Acquisition.Cn.Alias'` 讀回比對，對不上 → 改寫波形 Label，紀錄寫出哪幾個 CH 讀回不符。
 - **ARB 下載誤報錯誤**（實機：`-222 Data out of range；-420 Query UNTERMINATED`）：其實是燈條問 CH2 留在錯誤佇列的舊錯誤，下載後讀 SYST:ERR? 就被當成下載失敗。改成燈條問失敗時、ARB 下載前都先 `*CLS`。
-- **6104 跳「Reference clock unlock」**：All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），本工具不接 10 MHz → 連線時兩台都設回 Internal（`app.Acquisition.Horizontal.ReferenceClock = "INT"`，讀回還是 EXT 會記失敗）。
+- **6104 跳「Reference clock unlock」**：All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），本工具不接 10 MHz → 連線時兩台都設回 Internal（`app.Acquisition.Horizontal.ReferenceClock`）。**只在讀回是 EXT 時才寫**：實機每次連線都寫，6104 在 1 s 內 USB 斷線（VI_ERROR_NCIC），重連又寫又斷。
 - ARB 下載回報錯誤時，逐條重送並讀 SYST:ERR?，紀錄寫出是哪個指令出錯（實機查到：先前的 -222／-420 是燈條問 CH2 留下的舊錯誤，下載前 *CLS 後就沒了）。
 - **ARB 啟動 `+309 Cannot initiate, voltage and current in FIXed mode`**：下載後補送 `VOLT:MODE ARB,(@ch)`（`u2core.arbmodule` 沒送；plp5 有）；安全中止時 `ABOR:TRAN` 後切回 `VOLT:MODE FIX`。
 - 測試：101 項通過（N6705 沒回應通道 1 項、bus name 讀回 2 項）。
