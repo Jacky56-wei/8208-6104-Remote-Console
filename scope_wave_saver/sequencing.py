@@ -125,13 +125,18 @@ def analyze(waves, rails=None, ref="VIN", basis="hi", slave_skew_s=0.0, directio
         w = waves.get((r["model"], int(r["ch"])))
         row = dict(r, role=ROLE.get(r["model"], ""), direction=d, t_lo=None, t_hi=None, rise=None, t_on=None,
                    delay=None, order=None, peak=None, t_peak=None, thr_lo=None, thr_hi=None, slew=None, note="",
-                   verdict="")
+                   verdict="", v_on=None)
         if w is None:
             row["note"] = "沒有波形"
             rows.append(row)
             continue
         t = np.asarray(w[0], float) + (slave_skew_s if r["model"] == SLAVE_DEF else 0.0)
         y = np.asarray(w[1], float)
+        # 穩態電壓（電流 rail = A）：ON 那一端的平均——上電取最後 5 %、下電取最前 5 %
+        # （2026-12-02 使用者：「結果有每個 rail voltage mean 值嗎」）
+        if len(y) >= 3:
+            a_, b_ = _ends(y)
+            row["v_on"] = b_ if up else a_
         if r["kind"] == "current" or r["name"] in UNIT_A:
             if up:
                 k = int(np.argmax(y))

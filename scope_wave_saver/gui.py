@@ -1647,12 +1647,12 @@ class WaveSaverUI(tk.Tk):
         cb = ttk.Combobox(tb, textvariable=self._sv("ref", "VIN"), values=refs, state="readonly", width=8)
         cb.pack(side="left", padx=4)
         self.Tip(cb, "Δt = 該 rail 上／下電時間（高門檻穿越；RSTn／BUSPG 用邏輯門檻）− 參考 rail。改了下一次開始擷取生效")
-        self.v_rail_note = tk.StringVar(self, value="單位 ms；每組「本次｜平均」；Rise／Fall = 10 % ↔ 90 %；擷取後更新")
+        self.v_rail_note = tk.StringVar(self, value="電壓 V、時間 ms；每組「本次｜平均」；Rise／Fall = 10 % ↔ 90 %；擷取後更新")
         ttk.Label(tb, textvariable=self.v_rail_note, style="U.Muted.TLabel").pack(side="left", padx=8)
         tbox, tv = TF.scrolled(f, columns=RS.COLS, show="headings", height=8)
         for c, h in zip(RS.COLS, RS.HEAD):
             tv.heading(c, text=h)
-            tv.column(c, width=62, minwidth=40, anchor="w" if c in ("rail", "示波器") else "e", stretch=True)
+            tv.column(c, width=52, minwidth=40, anchor="w" if c in ("rail", "示波器") else "e", stretch=True)
         tv.tag_configure("SLV", background="#F3FAFD")
         tbox.pack(fill="both", expand=True, pady=(4, 0))
         self.tv_rail = tv
@@ -1663,7 +1663,7 @@ class WaveSaverUI(tk.Tk):
         for r in rows or []:
             tv.insert("", "end", values=list(r[:1]) + [r[1].replace(" ", "")] + list(r[2:]), tags=("SLV",) if r[1].startswith("輔") else ())
         if n_up is not None:
-            self.v_rail_note.set(f"ms；上電 {n_up}、下電 {n_dn} 次；Δt 對 {self.cap.cfg.get('ref', 'VIN') if self.cap else 'VIN'}；"
+            self.v_rail_note.set(f"電壓 V、時間 ms；上電 {n_up}、下電 {n_dn} 次；Δt 對 {self.cap.cfg.get('ref', 'VIN') if self.cap else 'VIN'}；"
                                  "最小／最大 → rail_時序整理.csv")
 
     def _head_text(self):
@@ -1992,7 +1992,7 @@ class WaveSaverUI(tk.Tk):
         self._cap_last = "—"
         self._head_text()
         self._rail_fill([])
-        self.v_rail_note.set("單位 ms；擷取中…")
+        self.v_rail_note.set("電壓 V、時間 ms；擷取中…")
         self.cap.start()
 
     def stop_capture(self):

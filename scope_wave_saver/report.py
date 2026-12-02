@@ -248,10 +248,15 @@ def build(run_dir, out=None, log=None):
                 return m
             lo, hi = g(f"{key} 最小 ms"), g(f"{key} 最大 ms")
             return f"{m}（{lo}～{hi}）" if lo and hi and lo != hi else m
-        rail_rows = [[r[0], f"{r[1]} {r[2]}", cell(r, "Rise time"), cell(r, "Fall time"), cell(r, "Δt 上電"), cell(r, "Δt 下電"),
+
+        def cellv(r):                                # 電壓 V（12-02 使用者：「每個 rail voltage mean 值」）
+            g = lambda k: r[rh[k]] if k in rh and rh[k] < len(r) else ""   # noqa: E731
+            m, lo, hi = g("電壓 平均 V"), g("電壓 最小 V"), g("電壓 最大 V")
+            return f"{m}（{lo}～{hi}）" if m and lo and hi and lo != hi else m
+        rail_rows = [[r[0], f"{r[1]} {r[2]}", cellv(r), cell(r, "Rise time"), cell(r, "Fall time"), cell(r, "Δt 上電"), cell(r, "Δt 下電"),
                       f"{r[rh['Rise time 次數']]}／{r[rh['Fall time 次數']]}"] for r in r_rows]
-        tables.append(("Rail 時序整理（ms，平均（最小～最大））",
-                       ["rail", "示波器 CH", "Rise time", "Fall time", "Δt 上電", "Δt 下電", "次數 上／下"], rail_rows, {}))
+        tables.append(("Rail 時序整理（電壓 V、時間 ms，平均（最小～最大））",
+                       ["rail", "示波器 CH", "電壓 V", "Rise time", "Fall time", "Δt 上電", "Δt 下電", "次數 上／下"], rail_rows, {}))
     # 關鍵量測（摘要頁一眼看懂的幾句；不用讓摘要自己從 Rail 表亂抓）
     kp = []
     if nv:

@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.016 Rail 表加每個 rail 的電壓平均（2026-12-02 使用者：「結果有每個rail voltage mean 值嗎」）
+
+- 以前 Rail 時序整理只有 Rise／Fall time、Δt，沒有電壓。現在每次擷取多算各 rail **電壓**：ON 那一端的平均（上電取波形最後 5 %、下電取最前 5 %；IBUS 是電流 A），`sequencing.analyze` 的 `v_on`。
+- 右欄 Rail 表多兩欄「V」（本次）、「平均 V」（這次連續擷取所有次數平均）；`rail_時序整理.csv` 多「電壓 平均／最小／最大 V、次數」；HTML 報告 Rail 表多「電壓 V」欄（平均（最小～最大））。
+- 測試：`test_railstat.py` 新增電壓平均（VIN ≈ 12 V、跨次數平均＝各次平均、CORE 在標稱附近）；`gui_smoke_simple.py` 擷取後 Rail 表 VIN 平均 V、報告有「電壓 V」。`tests` 99 passed、GUI 8 passed。**實機未驗證。**
+
 ## 0.015 開始前先認碟（2026-12-02 使用者：「每個test case跑前後都會認碟pass，再跑下個test case?」「開始前先認碟」）
 
 - ④「認到 NVMe 才跑下一個 case」改成「**開始前、每個 case 後都要認到 NVMe 才跑**」：按 ⚡ ARB＋擷取 後先 rescan，認到（OK）才跑第一個 case；沒認到照同樣規則一直 rescan，超過「最多等」→ **不開始**（N6705 不下載 ARB、輸出不動），狀態列顯示「開始前認不到 NVMe → 沒有開始」。開始前的結果存 `nvme_開始前.json`，也當 link 基準。之後每個 case 跑完照舊認到才跑下一個。

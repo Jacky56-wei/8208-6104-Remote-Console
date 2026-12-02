@@ -215,7 +215,12 @@ class SimpleGuiTest(unittest.TestCase):
             rows = [a.tv_rail.item(i, "values") for i in a.tv_rail.get_children()]
             self.assertEqual(len(rows), 12)
             self.assertEqual(rows[0][0], "VIN")
-            self.assertEqual(rows[0][6], "參考")
+            self.assertEqual(rows[0][8], "參考")
+            self.assertTrue(10.5 < float(rows[0][3]) < 13.5, rows[0])          # 12-02：VIN 電壓平均（V）
+            self.assertEqual(a.tv_rail.heading("電壓 平均", "text"), "平均 V")
+            # HTML 報告 Rail 表有「電壓 V」欄
+            with open(os.path.join(a.cap.run_dir, "報告.html"), encoding="utf-8") as fh:
+                self.assertIn("電壓 V", fh.read())
             self.assertTrue(self._shown(a.tv_rail))
             self.assertTrue(os.path.isfile(os.path.join(a.cap.run_dir, "rail_時序整理.csv")))
             # 結束自動匯出 HTML；工具列「📄 匯出 HTML」可按、看得到
