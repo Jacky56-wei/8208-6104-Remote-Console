@@ -68,7 +68,7 @@ def run_raw(name, outdir):
         folder = r"D:\scope waveform"  # 只顯示用的路徑（沒有擷取就不會寫入）
     cmd = ["xvfb-run", "-a", "-s", "-screen 0 1920x1080x24", sys.executable, os.path.join(HERE, "_geom.py"),
            os.path.join(RAW, name + ".json"),
-           "--folder", folder, "--shot", out, "--shot-after", str(wait)] + args
+           "--demo", "--folder", folder, "--shot", out, "--shot-after", str(wait)] + args   # 12-02：預設改接實機，截圖用示範
     env = dict(os.environ, PYTHONPATH=ROOT + os.pathsep + os.environ.get("PYTHONPATH", ""))
     r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, env=env)
     print(name, "ok" if os.path.exists(out) else "FAIL", r.stderr[-200:].strip())

@@ -2,6 +2,17 @@
 
 ## 更新紀錄
 
+## 0.006 預設改接實機、VISA 位址自動找（2026-12-02 使用者：「交給你去確認 8208 6104 連線控制問題」）
+
+- **原因**：程式原本**預設是示範模式**，雙擊 `ScopeWaveSaver.exe` 或 `run.bat` 都只連模擬示波器，8208HD／6104B／N6705 實機**完全沒收到指令**。使用者的紀錄每一行都是「模擬示波器：DATE 略過」「SIM0000」；8208HD 螢幕上時鐘比中控電腦快約 20 分鐘、bus name 沒寫，也對得上。
+- **改法**：
+  - 預設接實機；`--demo` 才是示範模式（舊的 `--real` 照樣接受，等於預設）。`docs/make_images.py` 截圖改加 `--demo`。
+  - 新增 `scope_wave_saver/visa.py`：先 NI-VISA／Keysight IO，沒有再 pyvisa-py；兩個都沒有 → 紀錄寫「找不到 VISA：請安裝 NI-VISA…」，不再只顯示 `Wrapper not found`。
+  - 示波器／N6705 的 VISA 位址（USB 序號）找不到時，列出 USB 上同廠牌的儀器、用 `*IDN?` 找同型號（8208HD 與 6104B 同 VID／PID，只能靠 `*IDN?` 分辨），找到就用並寫進紀錄；USB 上沒有 → 寫清楚要檢查開機、USB 線、Remote 設成 USBTMC。連線失敗照舊背景每 1、2、4…30 s 重試。
+  - `ScopeWaveSaver.spec` 補 `scope_wave_saver.visa`、`lecroy`（**exe 要重新打包**：`build.bat`）。
+- 測試：新增 `tests/test_real_default.py` 7 項（預設實機、`--demo`、`--real` 舊參數；序號不同時依 `*IDN?` 找到 8208HD／6104B／N6705；USB 上沒有的錯誤訊息；沒有 VISA 的錯誤訊息）。全部 98 項通過。Xvfb 截圖確認不帶參數啟動時沒有「示範模式」字樣，① 顯示三台斷線＋原因並背景重試。
+- **實機未驗證**：請在測試站用新版確認 ① 三個點變綠、8208HD 時鐘被對成中控電腦時間。
+
 ## 0.005 run.bat／build.bat 只用 ASCII（2026-11-30 使用者：「run/build 一樣有問題交給你修」）
 
 - 原本 bat 裡有中文註解和訊息（UTF-8）。cmd.exe 是用位元組位置讀 bat，遇到中文會讀錯位置，把半行文字當指令執行，畫面出現一堆「'1' 不是內部或外部命令…」。
@@ -58,7 +69,7 @@
 
 電源方面接 Keysight **N6705**，ARB 只做 **Test ID 3／5／10／11／12**（波形同 All in Test tool `u2core.vinsv`），套到**一個**選中的輸出通道（CH1／CH3 選擇，**預設 CH3 VIN**；CH2／CH4 在進階）。選用 Linux SSH 做 NVMe rescan；U.2／M.2 電源設計表可與實測做判比。
 
-> **目前狀態：預設為示範模式**（模擬示波器 `SimScope` ＋ 模擬 N6705 `SimN6705`）。連續擷取、上／下電時序、USB 重連、ARB＋擷取都已在示範模式跑過；畫面上的示波器圖是 **PLACEHOLDER 示意圖**。加 `--real` 才走 USB VISA 接實機，**尚未實機測試**。
+> **目前狀態：預設接實機**（USB VISA；2026-12-02 起，§0.006）。加 `--demo` 才是示範模式（模擬示波器 `SimScope` ＋ 模擬 N6705 `SimN6705`，畫面上的示波器圖是 PLACEHOLDER 示意圖）。連續擷取、上／下電時序、USB 重連、ARB＋擷取都已在示範模式跑過；**實機流程尚未完整驗證**。
 
 > **📘 操作手冊（圖文版，給測試人員）：[docs/操作手冊.md](docs/操作手冊.md)　｜　[PDF](docs/操作手冊.pdf)**
 > 安裝與啟動、畫面總覽（編號標註）、儀器接線、每個功能的步驟流程、輸出檔案說明與常見問題。
@@ -206,7 +217,7 @@ sequenceDiagram
   participant C as capture.py
   participant A as 分析模組
   participant X as nvmecheck → Linux
-  U->>G: 開程式（run.bat 或 --real）
+  U->>G: 開程式（run.bat／ScopeWaveSaver.exe，預設接實機）
   G->>L: 建立 Link，背景連線
   L->>S: 連線、對時、Auto scale
   L->>M: 連線、對時、Auto scale、Aux Out 接輔 EXT
@@ -341,8 +352,8 @@ cd Dual-Scope-with-Power-Supply-Remote
 py -3 -m pip install -r requirements.txt
 REM Autotest_tool 放同層會自動找到；不在同層才需要：set U2_TOOL_DIR=D:\你的路徑\Autotest_tool
 py -3 -m scope_wave_saver.gui
-REM 接實機：py -3 -m scope_wave_saver.gui --real
-REM 或：run.bat --real
+REM 上面就是接實機（預設）；示範模式（模擬示波器）：py -3 -m scope_wave_saver.gui --demo
+REM 或：run.bat --demo
 ```
 
 實機 Linux NVMe 另需：`py -3 -m pip install paramiko`。
@@ -351,7 +362,7 @@ REM 或：run.bat --real
 
 | 參數 | 說明 |
 |---|---|
-| `--real` | 接實機（USB VISA）。**預設是示範模式**（沒有 `--demo` 旗標） |
+| `--demo` | 示範模式（模擬示波器＋模擬 N6705，不碰實機）。**預設是接實機**（USB VISA）；舊參數 `--real` 照樣接受 |
 | `--view stack\|merge\|seq` | 開在上下實圖／合一張／上／下電時序（預設 `stack`） |
 | `--capture N` | 啟動後自動擷取 N 次（0 = 直到停止） |
 | `--arb N` | 啟動後自動 ⚡ ARB＋擷取，循環 N 次 |
@@ -401,7 +412,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 ├── README_zh-TW.md                    指向 README.md
 ├── .gitignore                         忽略 dist／build／.venv／__pycache__ 等
 ├── requirements.txt                   執行依賴（不含選用的 paramiko）
-├── run.bat                            Windows 啟動（可附加 --real 等參數）
+├── run.bat                            Windows 啟動（預設接實機；可附加 --demo 等參數）
 ├── build.bat                          Windows 以 ScopeWaveSaver.spec 打包 exe
 ├── run_gui.py                         PyInstaller／直接執行的入口
 ├── ScopeWaveSaver.spec                PyInstaller 設定（一併打包 u2core）
@@ -466,7 +477,7 @@ py -3 -m PyInstaller --noconfirm --clean ScopeWaveSaver.spec
 
 - [x] **文字顯示檢查（2026-11-28）**：1920×1080 示範模式逐一展開每張卡片稽核。修正：所有結果表（規格判比、時序、突波／雜訊、P 量測、NVMe、左側規格表）欄寬依內容自動調、不再把字切掉，表比框寬時用水平捲軸；寫死 `wraplength` 的說明改跟框寬換行（原本 780／900 px，框較窄就被切）；實圖標題列先排按鈕，原本「⤢ 放大」被擠成一半、「📷 存這張」與 SCREEN_DUMP 時間被擠出畫面；時序／合一張／突波／ARB 圖表的 x 軸標籤在畫布變矮時不再被切。實機 Windows（微軟正黑體）字寬與 Linux（Noto Sans CJK）略不同，要在實機看一次。
 - [x] **操作手冊接手（2026-11-29）**：合併 main、移除誤提交的示範擷取結果（`C:\Users\Jacky\Desktop\scope waveform/`，170 個檔）並由 `.gitignore` 擋掉；修 11-28 文字換行造成「合一張」卡片一直重排（示範模式卡住）；`docs/make_images.py` 改一次一個截圖（4 個同時跑時左側卡片標題來不及畫）、`all` 會一併裁切標註、截圖前把滑鼠移開（提示框不再擋圖）；28 張截圖與 PDF（40 頁）用目前畫面重產。
-- [ ] **`--real` 實機驗證**（儀器尚未接上）。示範模式已跑過連線 → 背景設定 → arm → ARB → 觸發 → 讀／存 → 時序 → 斷線重連；實機 USB VISA 流程尚未測過。
+- [ ] **實機驗證**（預設已接實機，2026-12-02）。示範模式已跑過連線 → 背景設定 → arm → ARB → 觸發 → 讀／存 → 時序 → 斷線重連；實機 USB VISA 流程尚未測過。
 - [x] **工具列三個保留按鈕**（2026-11-29）：「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」沒接功能，連同右欄「紀錄」面板一起拿掉（使用者：「沒必要 UI 呈現都可以刪除」）。操作手冊 Q14 已改。
 - [ ] **操作手冊截圖來自示範模式**：實機畫面（真實 SCREEN_DUMP、示波器 P 值欄）接上儀器後要再補拍；畫面改版後用 `docs/make_images.py` 重產。
 - [ ] **Windows 最大化**：程式在 1920×1080 會設約 1920×1040 並呼叫 `state("zoomed")`，尚未在實機 Windows 確認。

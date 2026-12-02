@@ -138,12 +138,21 @@ class LeCroyScope:
         return SCOPES[self.model][1]
 
     def open(self, check_model=True):
-        import pyvisa
+        from . import visa as VI
+        rm = VI.rm()                                        # NI-VISA / Keysight IO → pyvisa-py
         try:
-            rm = pyvisa.ResourceManager()                   # NI-VISA / Keysight IO
-        except Exception:  # noqa: BLE001
-            rm = pyvisa.ResourceManager("@py")              # pyvisa-py
-        inst = rm.open_resource(self.addr)
+            inst = rm.open_resource(self.addr)
+        except Exception as e:  # noqa: BLE001
+            if not VI.is_not_found(e):
+                raise
+            # 12-02：位址（USB 序號）對不上 → 依 *IDN? 找同型號的 LeCroy（兩台同 VID／PID）
+            got = VI.find((LECROY_VID,), lambda idn: model_from_idn(idn) == self.model,
+                          log=lambda t: self.log(f"[{self.model}] {self.addr} 找不到，{t}"))
+            if not got:
+                raise ConnectionError(f"USB 上找不到 {self.model}（{self.addr}）：確認示波器開機、USB 線、"
+                                      "示波器 Utilities → Remote 設成 USBTMC") from e
+            self.addr = got
+            inst = rm.open_resource(self.addr)
         inst.timeout = self.timeout_ms
         try:
             inst.chunk_size = 4 * 1024 * 1024
