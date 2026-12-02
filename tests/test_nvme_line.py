@@ -145,6 +145,20 @@ class W2AgentTest(unittest.TestCase):
         self.assertEqual(got, {"nvme1": ("", "")})
 
 
+class MplFontTest(unittest.TestCase):
+    """12-02 Windows 實機 cmd 一直跳 findfont 警告 → 只用已安裝字型"""
+
+    def test_only_installed_fonts(self):
+        from matplotlib import font_manager as fm
+        from scope_wave_saver import mplfont
+        have = {f.name for f in fm.fontManager.ttflist}
+        fam = mplfont.families()
+        self.assertTrue(fam)
+        self.assertTrue(all(n in have for n in fam), fam)
+        import logging
+        self.assertGreaterEqual(logging.getLogger("matplotlib.font_manager").level, logging.ERROR)
+
+
 class PsDcTest(unittest.TestCase):
     """電源手動（2026-12-02：CH3 不帶電壓，人工設定，預設 0 V）"""
 

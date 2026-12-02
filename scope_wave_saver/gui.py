@@ -50,7 +50,7 @@ def settings_path():
 # 自動儲存的欄位（密碼不存）
 SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
-             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait",
+             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
              "shot_every", "live", "ref", "ps_volt", "ps_curr")
 
@@ -89,6 +89,8 @@ class WaveSaverUI(tk.Tk):
 
     # ------------------------------------------------------------------ 樣式 / 視窗
     def _style(self):
+        from .mplfont import setup as _mpl_font
+        _mpl_font()                                   # matplotlib 只用已安裝的中文字型（不再刷 findfont 警告）
         try:
             from u2core.theme import FAM, apply as _theme
             st = _theme(self)
@@ -491,6 +493,27 @@ class WaveSaverUI(tk.Tk):
         self.arb_tid = ttk.Frame(self.arb_body)
         self.arb_par = ttk.Frame(self.arb_tid)
         self.arb_par.pack(fill="x", pady=(4, 0))
+        # -- case 表（2026-12-02 使用者：「這個不是很多個 test case」→ 每個 Test ID 的 case 一列，可勾選要跑哪些）
+        cb_bar = ttk.Frame(self.arb_tid)
+        cb_bar.pack(fill="x", pady=(4, 0))
+        ttk.Label(cb_bar, text="Test case", style="Trig.TLabel").pack(side="left")
+        self.v_case_sum = tk.StringVar(self, value="")
+        ttk.Label(cb_bar, textvariable=self.v_case_sum, style="U.Muted.TLabel").pack(side="left", padx=(8, 0))
+        ttk.Button(cb_bar, text="全不選", style="U.Small.TButton", command=lambda: self._case_all(False)).pack(side="right")
+        ttk.Button(cb_bar, text="全選", style="U.Small.TButton", command=lambda: self._case_all(True)).pack(side="right", padx=4)
+        cols = ("run", "case", "cond", "point", "dur")
+        tbox, tv = TF.scrolled(self.arb_tid, columns=cols, show="headings", height=6, selectmode="browse")
+        for c, h, w, anc in (("run", "跑", 40, "center"), ("case", "Case", 50, "center"), ("cond", "條件", 260, "w"),
+                             ("point", "Point", 220, "w"), ("dur", "ARB 長度 ms", 90, "e")):
+            tv.heading(c, text=h)
+            tv.column(c, width=w, minwidth=36, anchor=anc, stretch=c in ("cond", "point"))
+        tv.tag_configure("off", foreground="#8C959F")
+        tbox.pack(fill="x", pady=(2, 0))
+        tv.bind("<Button-1>", self._case_click, add="+")
+        tv.bind("<<TreeviewSelect>>", lambda _e: self._arb_changed())
+        self.tv_case = tv
+        self._case_off = {}                               # tpl → 不跑的 case idx
+        self._case_n = {}
         self.fig_arb = Figure(figsize=(8.2, 1.7), dpi=96, facecolor="#FFFFFF")
         self.cv_arb = FigureCanvasTkAgg(self.fig_arb, self.arb_tid)
         self.cv_arb.get_tk_widget().pack(fill="x", pady=(4, 0))
@@ -561,6 +584,8 @@ class WaveSaverUI(tk.Tk):
         if key not in self._T.TPL_NAME or key in ("NONE",):
             key = "SV3"
         self.v["arb_tpl"].set(key)
+        if getattr(self, "tv_case", None) is not None:
+            self.tv_case.selection_remove(*self.tv_case.selection())
         if not keep_slope:
             self._sync_trig_from_tpl()
         custom = key == "CUSTOM"
@@ -660,6 +685,65 @@ class WaveSaverUI(tk.Tk):
         for c in range(4):
             par.columnconfigure(c, weight=1)
 
+    # ---- case 表
+    def _case_fill(self):
+        """依目前範本／參數重填 case 表（數量變了 → 勾選重設成全選）"""
+        tv = getattr(self, "tv_case", None)
+        if tv is None:
+            return
+        tpl = self.v["arb_tpl"].get()
+        try:
+            _t, p = self._arb_params()
+            rows = self._T.case_rows(tpl, p)
+        except Exception:  # noqa: BLE001
+            rows = []
+        if self._case_n.get(tpl) != len(rows):
+            self._case_n[tpl] = len(rows)
+            self._case_off[tpl] = set()
+        off = self._case_off.setdefault(tpl, set())
+        sel = tv.selection()
+        keep = sel[0] if sel else None
+        tv.delete(*tv.get_children())
+        for idx, no, cond, pt, dur in rows:
+            tv.insert("", "end", iid=str(idx), values=("☐" if idx in off else "☑", no, cond, pt,
+                                                         "" if dur is None else f"{dur * 1e3:.1f}"),
+                      tags=("off",) if idx in off else ())
+        if keep is not None and tv.exists(keep):
+            tv.selection_set(keep)
+        n = len(rows)
+        self.v_case_sum.set(f"共 {n} 個，勾 {n - len(off & set(range(n)))} 個要跑　（點「跑」欄切換；點一列看預覽）" if n else "")
+
+    def _case_click(self, e):
+        tv = self.tv_case
+        if tv.identify_region(e.x, e.y) != "cell":
+            return
+        iid = tv.identify_row(e.y)
+        if not iid:
+            return
+        if tv.identify_column(e.x) != "#1":
+            if iid in tv.selection():                     # 再點一次已選的那列 → 取消，預覽回到全部 case
+                tv.selection_remove(iid)
+                self._arb_changed()
+                return "break"
+            return
+        off = self._case_off.setdefault(self.v["arb_tpl"].get(), set())
+        off.symmetric_difference_update({int(iid)})
+        self._case_fill()
+        self._arb_changed()
+        return "break"
+
+    def _case_all(self, on):
+        tpl = self.v["arb_tpl"].get()
+        n = self._case_n.get(tpl, 0)
+        self._case_off[tpl] = set() if on else set(range(n))
+        self._case_fill()
+        self._arb_changed()
+
+    def _case_selected(self, ns):
+        """要跑的 case idx（全選 → 全部）"""
+        off = self._case_off.get(self.v["arb_tpl"].get(), set())
+        return [i for i in range(ns) if i not in off]
+
     def _arb_params(self):
         tpl = self.v["arb_tpl"].get()
         if tpl == "CUSTOM":
@@ -673,8 +757,11 @@ class WaveSaverUI(tk.Tk):
         ch = self._arb_sel_ch()
         tpl, p = self._arb_params()
         ns = T.n_sweep(tpl, p)
+        run = self._case_selected(ns) if tpl != "CUSTOM" else [0]
+        if not run:
+            raise ValueError("case 表沒有勾任何一個要跑的 case")
         keep = None
-        for idx in range(ns):
+        for idx in run:
             try:
                 c = T.build(tpl, p, ch=ch, idx=idx)
             except Exception as e:  # noqa: BLE001
@@ -690,7 +777,8 @@ class WaveSaverUI(tk.Tk):
                 except Exception:  # noqa: BLE001
                     pass
         lb = self.v["arb_lb"].get().strip() or self.ARB_CH_LABEL.get(ch, f"CH{ch}")
-        return {"chans": [{"ch": ch, "label": lb, "tpl": tpl, "p": p, "keep_v": keep}], "sweep_mode": "each", "nsweep": ns,
+        return {"chans": [{"ch": ch, "label": lb, "tpl": tpl, "p": p, "keep_v": keep}], "sweep_mode": "each",
+                "nsweep": len(run), "cases": run if len(run) < ns else [],
                 "end": "keep" if self.v["arb_end"].get().startswith("維持") else "off"}
 
     def _arb_changed(self):
@@ -718,13 +806,19 @@ class WaveSaverUI(tk.Tk):
             fig = self.fig_arb
             fig.clear()
             ax = fig.add_subplot(111)
-            fam = [self.fam, "Noto Sans CJK JP", "DejaVu Sans"]
+            from .mplfont import families
+            fam = families(prefer=self.fam)
             col = {1: "#F2C744", 2: "#3BB273", 3: "#0E9BD8", 4: "#E0457B"}[ch]
             try:
                 _t, p = self._arb_params()
                 ns = T.n_sweep(tpl, p)
-                idxs = list(range(ns))
-                if len(idxs) > 6:
+                self._case_fill()
+                idxs = self._case_selected(ns) or list(range(ns))
+                sel = self.tv_case.selection()
+                focus = int(sel[0]) if sel else None
+                if focus is not None and focus < ns:
+                    idxs = [focus]                                         # 點了某一列 → 只畫那一個 case
+                elif len(idxs) > 6:
                     idxs = idxs[:3] + idxs[-3:]
                 for j, idx in enumerate(idxs):
                     tt, vv = T.preview(T.build(tpl, p, ch=ch, idx=idx))
@@ -965,6 +1059,15 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(r1, text=lab).pack(side="left")
             ttk.Entry(r1, textvariable=self._sv(key, d), width=w).pack(side="left", padx=2)
             ttk.Label(r1, text=unit).pack(side="left")
+        rg = ttk.Frame(self.nvme_box)
+        rg.pack(fill="x", pady=(4, 0))
+        cg = ttk.Checkbutton(rg, text="認到 NVMe 才跑下一個 case", variable=self._bv("nvme_gate", True))
+        cg.pack(side="left")
+        self.Tip(cg, "每個 case 跑完：沒認到（掉盤／降速…）就一直 rescan，認到才跑下一個 case；"
+                     "超過「最多等」還認不到 → 停止（波形保留、N6705 輸出不關，留現場）")
+        ttk.Label(rg, text="　最多等").pack(side="left")
+        ttk.Entry(rg, textvariable=self._sv("nvme_gate_s", "120"), width=5).pack(side="left", padx=2)
+        ttk.Label(rg, text="s，認不到 → 停止").pack(side="left")
         r2 = ttk.Frame(self.nvme_box)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
@@ -1194,6 +1297,7 @@ class WaveSaverUI(tk.Tk):
                 "timeout_s": self.v["nvme_timeout"].get(), "retries": self.v["nvme_retries"].get(),
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
+                "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
                 "fail_rate": getattr(self, "_nvme_fail_rate", 0.0), "sim_seq": getattr(self, "_nvme_sim_seq", "")}
 
     # ------------------------------------------------------------------ 右欄：兩台實圖 ＋ 擷取結果
@@ -1606,7 +1710,7 @@ class WaveSaverUI(tk.Tk):
     def _prog_text(self, n, N, state="", msg=""):
         cnt = f"{n} / {N}" if N > 0 else f"{n} 次（直到停止）"
         st = self.STATE_TXT.get(state, state)
-        return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state == "paused" else "")
+        return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state in ("paused", "nvme") else "")
 
     def _set_trig(self, st, txt):
         self._trig_state = st

@@ -205,6 +205,27 @@ def n_sweep(tpl, p):
     return 1
 
 
+def case_rows(tpl, p):
+    """② case 表：[(idx, Case 編號, 條件, Point, 長度 s)]；不是 Test ID／自訂 → 依掃描欄位一個值一列"""
+    AM = _AM()
+    out = []
+    if tpl in TESTIDS:
+        for i, c in enumerate(tid_cases(tpl, p)):
+            try:
+                d = float(AM.duration(c["make"](1)) or 0.0)
+            except Exception:  # noqa: BLE001
+                d = None
+            out.append((i, c["case"], c["label"], c.get("point", ""), d))
+        return out
+    for i in range(n_sweep(tpl, p)):
+        try:
+            d = float(AM.duration(build(tpl, p, ch=1, idx=i)) or 0.0)
+        except Exception:  # noqa: BLE001
+            d = None
+        out.append((i, i + 1, sweep_label(tpl, p, i) or TPL_NAME.get(tpl, tpl), "", d))
+    return out
+
+
 def sweep_label(tpl, p, idx):
     if tpl in TESTIDS:
         cs = tid_cases(tpl, p)

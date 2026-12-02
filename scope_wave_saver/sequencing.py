@@ -247,7 +247,8 @@ def save_csv(rows, path, ref="VIN", basis="hi"):
 
 def draw(fig, rows, waves, ref="VIN", fam=None, title=""):
     """時序圖：每條 rail 一列（波形正規化到 0–1 = 0–標稱），標 t 低 / t 高，紅線 = 觸發 t = 0，藍虛線 = 參考上電時間"""
-    fam = fam or ["Noto Sans CJK TC", "Noto Sans CJK JP", "DejaVu Sans"]
+    from .mplfont import families
+    fam = fam or families()
     fig.clear()
     ax = fig.add_subplot(111)
     show = [x for x in rows]

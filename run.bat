@@ -20,8 +20,15 @@ if errorlevel 1 goto :fail
 :venv_ok
 rem 2026-12-02: paramiko + pyserial (test host auto-connect, w2agent/u2agent); an old .venv gets them here
 ".venv\Scripts\python.exe" -c "import paramiko, serial" 1>nul 2>nul || ".venv\Scripts\python.exe" -m pip install -r requirements.txt
-".venv\Scripts\python.exe" -m scope_wave_saver.gui %*
-if errorlevel 1 goto :fail
+rem 2026-12-02: start with pythonw (no console window left open); log goes to Desktop\scope waveform\scope_wave_saver.log
+rem   run.bat --console  keeps the console (for debugging)
+if /i "%~1"=="--console" (
+  shift
+  ".venv\Scripts\python.exe" -m scope_wave_saver.gui %2 %3 %4 %5 %6 %7 %8 %9
+  if errorlevel 1 goto :fail
+  exit /b 0
+)
+start "" ".venv\Scripts\pythonw.exe" -m scope_wave_saver.gui %*
 exit /b 0
 
 :no_u2

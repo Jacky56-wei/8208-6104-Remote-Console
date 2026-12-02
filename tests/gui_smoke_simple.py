@@ -138,6 +138,37 @@ class SimpleGuiTest(unittest.TestCase):
         finally:
             set_sim_window(-2, 8)
 
+    def test_case_table_select_and_run(self):
+        """12-02「這個不是很多個 test case」：case 表一列一個 case，勾選要跑的 → 只跑那些（Test ID 11 勾 1、3）"""
+        import csv
+        import glob
+        import time
+        a = self.app
+        a._pick_tpl("SV11")
+        self._spin(0.6)
+        self.assertTrue(self._shown(a.tv_case))
+        self.assertEqual(len(a.tv_case.get_children()), 6)
+        a._case_all(False)
+        for iid in ("0", "2"):
+            a._case_off["SV11"].discard(int(iid))
+        a._case_fill()
+        arb = a._arb_cfg()
+        self.assertEqual((arb["nsweep"], arb["cases"]), (2, [0, 2]))
+        self.assertIn("勾 2 個", a.v_case_sum.get())
+        a.v["folder"].set(self.tmp)
+        a.start_arb_capture(loops=1)
+        t = time.time()
+        self._spin(1.0)
+        while a.cap.running and time.time() - t < 90:
+            self._spin(0.2)
+        with open(glob.glob(os.path.join(a.cap.run_dir, "TestID_結果.csv"))[0], encoding="utf-8-sig") as f:
+            rows = [r for r in csv.reader(f)][1:]
+        ran = [r[2] for r in rows if r[5] != "未執行"]
+        self.assertEqual(ran, ["1", "3"])
+        a._case_all(False)
+        with self.assertRaises(ValueError):
+            a._arb_cfg()
+
     def test_autosave_roundtrip(self):
         a = self.app
         a._pick_tpl("CUSTOM")
