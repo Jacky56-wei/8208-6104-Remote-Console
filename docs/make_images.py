@@ -137,6 +137,13 @@ def main():
     app.start_arb_capture(loops=1)
     _wait_cap(app)
     _grab(app, os.path.join(SHOTS, "ui_main.png"))
+    _grab(app, os.path.join(IMG, "12_波形檢視.png"), _card(app, "shots"))
+    app.wave.mode.set("疊圖")
+    app.wave.redraw()
+    _spin(app, 0.5)
+    _grab(app, os.path.join(IMG, "13_波形檢視_疊圖.png"), app.wave)
+    app.wave.mode.set("分軌")
+    app.wave.redraw()
     run_dir = app.cap.run_dir
     app._quit()
     _report_shot(run_dir)

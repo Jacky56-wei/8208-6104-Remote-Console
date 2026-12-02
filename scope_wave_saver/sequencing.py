@@ -78,6 +78,41 @@ def _ends(y):
     return float(np.mean(y[:n])), float(np.mean(y[-n:]))
 
 
+STEADY_TOL_PCT = 3.0        # 穩定：與 ON 端位準相差 ≤ 3 %（且至少 ±20 mV／電流 ±5 mA）
+STEADY_MIN_PCT = 5.0        # 穩定段至少佔整段波形 5 %
+
+
+def steady_mean(t, y, up, thr=None, tol_abs=0.02):
+    """穩態平均（2026-12-02 使用者：「要穩定值才抓」）：從 ON 那一端（上電 = 波形尾、下電 = 波形頭）往裡走，
+    移動平均後的值一直在 ON 端位準 ±max(3 %, tol_abs) 內的那一段才算穩定；穩定段 < 整段 5 %（還在爬升／振盪、
+    或擷取視窗太短）、穩定段頭尾位準差 > 1 %（還在慢慢變化）、或位準沒過高門檻 thr（rail 沒上電到位）→ None（不抓）。
+    → (平均, 穩定段秒數) 或 (None, 原因)"""
+    y = np.asarray(y, float)
+    t = np.asarray(t, float)
+    n = len(y)
+    if n < 20:
+        return None, "波形太短"
+    m = max(5, n // 100)
+    ys = _smooth(y, m)                                 # 用約 1 % 長度的移動平均看「位準」，雜訊單點不算不穩
+    seg = ys[::-1] if up else ys
+    n0 = max(5, n // 50)
+    ref = float(np.median(seg[:n0]))
+    if thr is not None and ref < float(thr):
+        return None, "ON 端沒到高門檻（未上電到位）"
+    tol = max(abs(ref) * STEADY_TOL_PCT / 100.0, tol_abs)
+    h = m // 2 + 1                                     # 最端點半個視窗是補邊算出來的，不拿來判斷
+    out = np.abs(seg[h:] - ref) > tol
+    k = h + int(np.argmax(out)) if out.any() else n
+    if k < max(n0, int(n * STEADY_MIN_PCT / 100.0)):
+        return None, "未穩定（ON 端穩定段不到 5 %）"
+    q = max(1, k // 5)                                  # 穩定段頭尾 20 % 的位準差 > 1 %（還在慢慢爬／掉）→ 不算穩定
+    if abs(float(np.mean(seg[:q])) - float(np.mean(seg[k - q:k]))) > max(abs(ref) * 0.01, tol_abs):
+        return None, "未穩定（還在慢慢變化）"
+    idx = slice(n - k, n) if up else slice(0, k)
+    dur = abs(float(t[idx][-1] - t[idx][0]))
+    return float(np.mean(y[idx])), dur
+
+
 def detect_direction(waves, rails=None):
     """各電壓 rail 頭尾平均比較 → "up" / "down"（多數決；沒得比 → "up"）。頭尾一樣但中間掉下去 / 升上來 → 看第一個事件"""
     up = down = 0
@@ -125,13 +160,24 @@ def analyze(waves, rails=None, ref="VIN", basis="hi", slave_skew_s=0.0, directio
         w = waves.get((r["model"], int(r["ch"])))
         row = dict(r, role=ROLE.get(r["model"], ""), direction=d, t_lo=None, t_hi=None, rise=None, t_on=None,
                    delay=None, order=None, peak=None, t_peak=None, thr_lo=None, thr_hi=None, slew=None, note="",
-                   verdict="")
+                   verdict="", v_on=None)
         if w is None:
             row["note"] = "沒有波形"
             rows.append(row)
             continue
         t = np.asarray(w[0], float) + (slave_skew_s if r["model"] == SLAVE_DEF else 0.0)
         y = np.asarray(w[1], float)
+        # 穩態電壓（電流 rail = A）：ON 那一端「穩定段」的平均（2026-12-02 使用者：「結果有每個 rail voltage mean 值嗎」
+        # 「要穩定值才抓」）；沒穩定 → 空白，原因放 v_note
+        cur = r["kind"] == "current" or r["name"] in UNIT_A
+        nom_ = float(r.get("nom") or 0.0)
+        thr_ = None if cur or nom_ <= 0 else nom_ * float(r.get("hi_pct", 90)) / 100.0
+        v_, info_ = steady_mean(t, y, up, thr_, tol_abs=0.005 if cur else 0.02)
+        row["v_on"] = v_
+        if v_ is None:
+            row["v_note"] = info_
+        else:
+            row["v_steady_s"] = info_
         if r["kind"] == "current" or r["name"] in UNIT_A:
             if up:
                 k = int(np.argmax(y))

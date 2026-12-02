@@ -1607,19 +1607,31 @@ class WaveSaverUI(tk.Tk):
         stack = SashStack(body.right, store=self.ui_store, group="right", defaults={"shots": 3.0, "railt": 1.6, "nvme": 1.0})
         stack.pack(fill="both", expand=True, padx=(6, 0))
         self.right_stack = stack
-        rf = self._right_card("shots", "兩台實機畫面（輔上／主下）", default_open=True, weight=3.4)
+        rf = self._right_card("shots", "波形（整頁、自動縮放）／兩台實機畫面", default_open=True, weight=3.4)
         tb = ttk.Frame(rf)
         tb.pack(fill="x")
-        ttk.Label(tb, text="更新").pack(side="left")
+        # 2026-12-02 使用者：「這個 UI 要把整個 waveform 放至整個頁面，正確觀察區域（auto scale）」
+        # 「WR8208 那支 GitHub 程式有這個波形呈現功能」→ 預設看 PC 畫的波形（waveview）；實機畫面切換看
+        self.v_view = tk.StringVar(self, value="波形")
+        self.view_btns = {}
+        for key, txt in (("波形", "〰 波形"), ("實機", "📷 實機畫面")):
+            b = tk.Button(tb, text=txt, font=(self.fam, 10, "bold"), bd=2, relief="raised", cursor="hand2", padx=10,
+                          command=lambda key=key: self._pick_view(key))
+            b.pack(side="left", padx=(0, 4))
+            self.view_btns[key] = b
+        ttk.Label(tb, text="　更新").pack(side="left")
         ttk.Combobox(tb, textvariable=self._sv("shot_every", "1 s"), values=["手動", "0.5 s", "1 s", "2 s", "5 s"],
                      state="readonly", width=6).pack(side="left", padx=2)
         ttk.Checkbutton(tb, text="即時更新（擷取中自動暫停）", variable=self._bv("live", True)).pack(side="left", padx=6)
-        hd = tk.Frame(rf, bg=self.head_c)
+        from .waveview import WaveView
+        self.wave = WaveView(rf, fam=self.fam, tip=self.Tip)
+        self.shot_box = ttk.Frame(rf)
+        hd = tk.Frame(self.shot_box, bg=self.head_c)
         hd.pack(fill="x", pady=(4, 0))
         self.lb_head = tk.Label(hd, text="", bg=self.head_c, fg="white", font=(self.fam, 10, "bold"), anchor="w", justify="left")
         self.lb_head.pack(side="left")
         TF.autowrap(self.lb_head, pad=16, siblings=True)
-        self.shot_area = tk.Frame(rf, bg="#000000")
+        self.shot_area = tk.Frame(self.shot_box, bg="#000000")
         self.shot_area.pack(fill="both", expand=True)
         here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
         self.shots = {m: {"src": os.path.join(here, f"placeholder_{m}.png")} for m in (SLAVE_DEF, MASTER_DEF)}
@@ -1629,6 +1641,7 @@ class WaveSaverUI(tk.Tk):
         self.shot_area.rowconfigure(0, weight=1)
         self.stack_tk = None
         self.shot_area.bind("<Configure>", lambda _e: self.after_idle(self._fit_shots))
+        self._pick_view("波形")
         self._rail_card(self._right_card("railt", "Rail 時序整理（Rise／Fall time、Δt，平均）", default_open=True, weight=1.6))
         # 2026-12-02 使用者：「擷取結果 這個可以刪了，不用在 UI show」→ 不放卡片；文字照記（不 pack），報告／資料夾不變
         self.saved_txt = tk.Text(self, font=("Consolas", 9), height=6, relief="flat", wrap="none")
@@ -1647,12 +1660,12 @@ class WaveSaverUI(tk.Tk):
         cb = ttk.Combobox(tb, textvariable=self._sv("ref", "VIN"), values=refs, state="readonly", width=8)
         cb.pack(side="left", padx=4)
         self.Tip(cb, "Δt = 該 rail 上／下電時間（高門檻穿越；RSTn／BUSPG 用邏輯門檻）− 參考 rail。改了下一次開始擷取生效")
-        self.v_rail_note = tk.StringVar(self, value="單位 ms；每組「本次｜平均」；Rise／Fall = 10 % ↔ 90 %；擷取後更新")
+        self.v_rail_note = tk.StringVar(self, value="電壓 V、時間 ms；每組「本次｜平均」；Rise／Fall = 10 % ↔ 90 %；擷取後更新")
         ttk.Label(tb, textvariable=self.v_rail_note, style="U.Muted.TLabel").pack(side="left", padx=8)
         tbox, tv = TF.scrolled(f, columns=RS.COLS, show="headings", height=8)
         for c, h in zip(RS.COLS, RS.HEAD):
             tv.heading(c, text=h)
-            tv.column(c, width=62, minwidth=40, anchor="w" if c in ("rail", "示波器") else "e", stretch=True)
+            tv.column(c, width=52, minwidth=40, anchor="w" if c in ("rail", "示波器") else "e", stretch=True)
         tv.tag_configure("SLV", background="#F3FAFD")
         tbox.pack(fill="both", expand=True, pady=(4, 0))
         self.tv_rail = tv
@@ -1663,13 +1676,40 @@ class WaveSaverUI(tk.Tk):
         for r in rows or []:
             tv.insert("", "end", values=list(r[:1]) + [r[1].replace(" ", "")] + list(r[2:]), tags=("SLV",) if r[1].startswith("輔") else ())
         if n_up is not None:
-            self.v_rail_note.set(f"ms；上電 {n_up}、下電 {n_dn} 次；Δt 對 {self.cap.cfg.get('ref', 'VIN') if self.cap else 'VIN'}；"
+            self.v_rail_note.set(f"電壓 V、時間 ms；上電 {n_up}、下電 {n_dn} 次；Δt 對 {self.cap.cfg.get('ref', 'VIN') if self.cap else 'VIN'}；"
                                  "最小／最大 → rail_時序整理.csv")
 
     def _head_text(self):
         sl = {"POS": "↑", "NEG": "↓", "EITHER": "↕"}.get(self.v["trig_slope"].get(), "")
         self.lb_head.configure(text=f"  上：輔 SLAVE HDO6104B（EXT）　／　下：主 MASTER 8208HD（{self.v['trig_src'].get()} {sl} "
                                     f"{self.v['trig_level'].get()} V）" + ("　示意圖（未連實機）" if self.demo else ""))
+
+    def _pick_view(self, key):
+        """右上：〰 波形（PC 畫、整頁自動縮放）／📷 實機畫面（兩台 SCREEN_DUMP）"""
+        self.v_view.set(key)
+        wave = key == "波形"
+        (self.shot_box if wave else self.wave).pack_forget()
+        (self.wave if wave else self.shot_box).pack(fill="both", expand=True, pady=(4, 0))
+        for k, b in self.view_btns.items():
+            sel = k == key
+            b.configure(bg=self.head_c if sel else "#f6f8fa", fg="#ffffff" if sel else "#1f2328",
+                        relief="sunken" if sel else "raised", activebackground=self.head_c if sel else "#eaeef2")
+        if not wave:
+            self.after_idle(self._fit_shots)
+
+    def _wave_show(self, d):
+        """擷取完成 → 波形檢視（輔在上、主在下；名稱、單位照通道設定）"""
+        waves = d.get("waves") or {}
+        traces = []
+        for m in (SLAVE_DEF, MASTER_DEF):
+            for i in range(NCH[m]):
+                w = waves.get((m, i + 1))
+                if w is None:
+                    continue
+                nm = NAMES[m][i]
+                traces.append((nm, "A" if nm in UNIT_A else "V", w[0], w[1]))
+        if traces:
+            self.wave.set_waves(traces, title=f"#{d.get('seq', '')} {d.get('time', '')}")
 
     def _fit_shots(self):
         from PIL import Image, ImageTk
@@ -1992,7 +2032,7 @@ class WaveSaverUI(tk.Tk):
         self._cap_last = "—"
         self._head_text()
         self._rail_fill([])
-        self.v_rail_note.set("單位 ms；擷取中…")
+        self.v_rail_note.set("電壓 V、時間 ms；擷取中…")
         self.cap.start()
 
     def stop_capture(self):
@@ -2060,6 +2100,10 @@ class WaveSaverUI(tk.Tk):
                 for m, p in d["pngs"].items():
                     self.shots[m]["src"] = p
                 self._fit_shots()
+                try:
+                    self._wave_show(d)
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"⚠ 波形檢視：{type(e).__name__}: {e}")
                 if d.get("rail_rows") is not None and self.cap is not None:
                     rs = self.cap.rail_stats
                     self._rail_fill(d["rail_rows"], rs.n_up, rs.n_dn)
