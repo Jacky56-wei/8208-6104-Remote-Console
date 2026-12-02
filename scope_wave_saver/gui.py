@@ -50,7 +50,7 @@ def settings_path():
 # 自動儲存的欄位（密碼不存）
 SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
-             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait",
+             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
              "shot_every", "live", "ref", "ps_volt", "ps_curr")
 
@@ -1059,6 +1059,15 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(r1, text=lab).pack(side="left")
             ttk.Entry(r1, textvariable=self._sv(key, d), width=w).pack(side="left", padx=2)
             ttk.Label(r1, text=unit).pack(side="left")
+        rg = ttk.Frame(self.nvme_box)
+        rg.pack(fill="x", pady=(4, 0))
+        cg = ttk.Checkbutton(rg, text="認到 NVMe 才跑下一個 case", variable=self._bv("nvme_gate", True))
+        cg.pack(side="left")
+        self.Tip(cg, "每個 case 跑完：沒認到（掉盤／降速…）就一直 rescan，認到才跑下一個 case；"
+                     "超過「最多等」還認不到 → 停止（波形保留、N6705 輸出不關，留現場）")
+        ttk.Label(rg, text="　最多等").pack(side="left")
+        ttk.Entry(rg, textvariable=self._sv("nvme_gate_s", "120"), width=5).pack(side="left", padx=2)
+        ttk.Label(rg, text="s，認不到 → 停止").pack(side="left")
         r2 = ttk.Frame(self.nvme_box)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
@@ -1288,6 +1297,7 @@ class WaveSaverUI(tk.Tk):
                 "timeout_s": self.v["nvme_timeout"].get(), "retries": self.v["nvme_retries"].get(),
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
+                "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
                 "fail_rate": getattr(self, "_nvme_fail_rate", 0.0), "sim_seq": getattr(self, "_nvme_sim_seq", "")}
 
     # ------------------------------------------------------------------ 右欄：兩台實圖 ＋ 擷取結果
@@ -1700,7 +1710,7 @@ class WaveSaverUI(tk.Tk):
     def _prog_text(self, n, N, state="", msg=""):
         cnt = f"{n} / {N}" if N > 0 else f"{n} 次（直到停止）"
         st = self.STATE_TXT.get(state, state)
-        return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state == "paused" else "")
+        return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state in ("paused", "nvme") else "")
 
     def _set_trig(self, st, txt):
         self._trig_state = st

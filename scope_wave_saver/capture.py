@@ -433,6 +433,44 @@ class Capture:
         if self._nv.kick(seq, phase, delay_s):
             self.log(f"Linux 自動 rescan（第 {seq} 次，{phase}）：{delay_s:.1f} s 後在背景開始")
 
+    def _nvme_gate(self, seq, res, prog=None):
+        """2026-12-02 使用者：「每個 test case loop 認到 NVMe 後再跑下個 test case loop 一直重複」→
+        勾「認到才跑下一個」：這次判定不是 OK（掉盤／降速…）就一直 rescan，直到認到（OK）才回去跑下一個 case；
+        超過「最多等」秒數還認不到 → 停止擷取（波形與檔案保留，N6705 輸出維持不關），結果記最後一次。"""
+        cfg = self.cfg.get("nvme") or {}
+        if res is None or not cfg.get("gate") or res.get("result") == NV.OK or self.stop_evt.is_set():
+            return res
+        try:
+            limit = max(float(cfg.get("gate_s") or 120.0), 1.0)
+        except (TypeError, ValueError):
+            limit = 120.0
+        t0, k, first = time.monotonic(), 0, res.get("result")
+        while not self.stop_evt.is_set() and time.monotonic() - t0 < limit:
+            k += 1
+            if prog:
+                prog("nvme", msg=f"還沒認到 NVMe（{res.get('result')}）→ 再 rescan 第 {k} 次，"
+                                 f"已等 {time.monotonic() - t0:.0f}／{limit:.0f} s")
+            self._nv.kick(seq, "等認到才跑下一個", 1.0)
+            r2 = self._nv.wait(seq)
+            if r2 is None:
+                break
+            res = r2
+            if res.get("result") == NV.OK:
+                break
+        waited = time.monotonic() - t0
+        if res.get("result") == NV.OK:
+            res["detail"] = ((res.get("detail") or "") + f"（第一次 {first}，再 rescan {k} 次、等 {waited:.0f} s 才認到）").strip()
+            res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1)}
+            self.log(f"✓ 第 {seq} 次：再 rescan {k} 次（{waited:.0f} s）認到 NVMe → 繼續下一個 case")
+        elif not self.stop_evt.is_set():
+            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → 停止）").strip()
+            res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1), "timeout": True}
+            self._hold_output = True
+            self.log(f"■ 第 {seq} 次：等 {waited:.0f} s 仍認不到 NVMe → 停止擷取（波形與檔案已保留；N6705 輸出維持不關）")
+            self.emit("nvme_drop", {"seq": seq, "nvme": res})
+            self.stop_evt.set()
+        return res
+
     def _nvme_collect(self, seq, prog=None):
         """等這一次的背景認盤結果 → 判定 dict（含 drives）；沒有做 → None。掉盤 + 勾「停止」→ 停止擷取、留住波形。"""
         self._nvme_last = None
@@ -441,6 +479,7 @@ class Capture:
         if prog:
             prog("nvme", msg="等 Linux rescan 認盤")
         res = self._nv.wait(seq)
+        res = self._nvme_gate(seq, res, prog)
         self._nvme_last = res
         if res is None:
             return None

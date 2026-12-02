@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.013 認到 NVMe 才跑下一個 case（2026-12-02 使用者：「每個test case loop 認到nvme 後再跑下個test case loop 一直重復，並紀錄波形和report 可行嗎?」）
+
+- ④ 新增「**認到 NVMe 才跑下一個 case**」（預設勾）＋「最多等 120 s」：每個 case 跑完照舊擷取、存波形，接著自動 rescan；判定不是 OK（掉盤／降速…）就一直再 rescan，**認到才跑下一個 case**，循環一直重複。超過最多等的秒數還認不到 → 停止擷取（波形與檔案保留、N6705 輸出不關，留現場），一樣產生 報告.html。
+- 等待過程記錄：`summary.csv`／`報告.html` 的 NVMe 說明寫「第一次 掉盤，再 rescan k 次、等 x s 才認到」；`info.json` 的 `nvme.gate`（第一次結果、rescan 次數、等待秒數、是否逾時）。
+- 測試：新增 `test_nvme_gate.py` 2 項（模擬：第一次掉盤 → 再 rescan 2 次認到 → 跑下一個 case；一直認不到 → 2 s 後停止、case 2 沒跑、報告照產生）。
+
 ## 0.012 Test ID case 表（勾選要跑的 case）；cmd 不再跳 findfont 警告（2026-12-02 使用者：「這個不是很多個test case」「不該跳出這個」）
 
 - **② case 表**：選 Test ID 後下面列出每一個 case（跑｜Case｜條件｜Point｜ARB 長度 ms）。點「跑」欄 ☑／☐ 切換、「全選／全不選」；點一列 → 預覽只畫那個 case（再點一次回到全部）。⚡ ARB＋擷取只跑勾選的 case（循環 N 次 × 勾選數），TestID_結果.csv 的 Case 編號照原本；全部不勾會擋下來。新函式 `arbtpl.case_rows`、Capture `cfg["arb"]["cases"]`。
