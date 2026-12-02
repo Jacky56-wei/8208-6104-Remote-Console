@@ -409,6 +409,67 @@ _LINK_GEN = ((32.0, 5), (16.0, 4), (8.0, 3), (5.0, 2), (2.5, 1))
 LINE_SEP = " ｜ "
 
 
+SIM_OS = {"host": "DEMO-HOST", "os": "Windows 11 Pro 24H2", "kernel": "10.0.26100.2605",
+          "cpu": "Intel(R) Xeon(R) w5-3435X", "board": "Dell 0XR8DY"}
+_LINUX_OS = ('D=/sys/class/dmi/id; echo "host=$(hostname)"; '
+             'echo "os=$(. /etc/os-release 2>/dev/null; echo $PRETTY_NAME)"; echo "kernel=$(uname -r)"; '
+             'echo "cpu=$(sed -n "s/^model name[[:space:]]*:[[:space:]]*//p" /proc/cpuinfo 2>/dev/null | head -1)"; '
+             'echo "board=$(cat $D/board_vendor 2>/dev/null) $(cat $D/board_name 2>/dev/null)"')
+
+
+def host_os(host):
+    """測試主機作業系統資訊（2026-12-02 使用者：「作業系統資訊也要 show」）→ {host, os, kernel, cpu, board}；讀不到 → {}。
+    Windows（w2agent）：@sysinfo（@@SI:key／值 交替）；Linux（u2agent）：/etc/os-release、uname -r、/proc/cpuinfo、DMI。"""
+    if isinstance(host, SimHost):
+        return dict(SIM_OS)
+    win = bool(getattr(host, "is_windows", False))
+    try:
+        if win:
+            _rc, out, _e = host.run("@sysinfo", timeout=60)
+            lines, d = str(out or "").splitlines(), {}
+            for i, ln in enumerate(lines):
+                if ln.startswith("@@SI:") and i + 1 < len(lines) and not lines[i + 1].startswith("@@SI:"):
+                    d[ln[5:].strip()] = lines[i + 1].strip()
+            return {k: v for k, v in (("os", d.get("os")), ("kernel", d.get("kernel")), ("cpu", d.get("cpu")),
+                                      ("board", f"{d.get('board_vendor', '')} {d.get('board_name', '')}".strip()))
+                    if v}
+        rc, out, _e = host.run(_LINUX_OS, timeout=20)
+        d = {}
+        for ln in str(out or "").splitlines():
+            k, sep, v = ln.partition("=")
+            if sep and v.strip():
+                d[k.strip()] = v.strip()
+        return d if rc == 0 else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def os_rows(info):
+    """④ 碟機資訊上方的作業系統列 [(欄名, 值)]"""
+    info = info or {}
+    return [(k, str(info[x])) for k, x in (("作業系統", "os"), ("版本／核心", "kernel"), ("主機名稱", "host"),
+                                            ("CPU", "cpu"), ("主機板", "board")) if info.get(x)]
+
+
+def info_rows(drives, result=None):
+    """④ 自動認碟卡右邊的「碟機資訊」：每顆一段 [(欄名, 值)]（2026-12-02 使用者：「認碟後，碟機資訊 show 在空白地方」）。
+    link 附 Gen 寫法；有自動 rescan 結果就加「判定」與基準。"""
+    out = []
+    for d in drives or []:
+        if not isinstance(d, dict):
+            continue
+        lk = str(d.get("link") or "")
+        g = fmt_link(lk)
+        kv = [("型號", d.get("model")), ("序號", d.get("serial")), ("韌體", d.get("fw")),
+              ("容量", d.get("capacity")), ("Link", f"{g}（{lk}）" if g and g != lk else lk),
+              ("PCIe BDF", d.get("bdf")), ("裝置", d.get("dev"))]
+        out.append([(k, str(v)) for k, v in kv if v not in (None, "")])
+    if out and isinstance(result, dict) and result.get("result"):
+        r = result["result"] + (f"（基準 {result['baseline']}）" if result.get("baseline") else "")
+        out[0].insert(0, ("判定", r))
+    return out
+
+
 def fmt_link(s):
     """'32GT/s x4' / '16 GT/s Width x4' → 'Gen5 x4'／'Gen4 x4'；認不得就原樣。"""
     t = str(s or "").strip()

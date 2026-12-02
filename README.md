@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.014 每個 case 的 ARB 匯出／編輯／匯入；④ 碟機資訊＋作業系統；CH 按鈕帶模組型號；拿掉擷取結果卡（2026-12-02 使用者：「每個test case arb 可匯出編輯跟匯入」「認碟後，碟機資訊show 在空白地方」「這個可以刪了」「不用在ui show」「CH1/Ch2/CH3/Ch4 那個輸出，模組名也要有」「作業系統資訊也要show」）
+
+- **② case 表 ARB 匯出／編輯／匯入**：新按鈕「⇩ 匯出 CSV…」（每個 case 一個 N6705 CSV：`TestID11_Case01.csv`…）、「⇧ 匯入 CSV…」（可多選，用檔名的 Case 編號對回去；沒有編號 → 套到點選的那列）、「還原全部」；**雙擊一列**開對話框（u2core `ArbPanel`）直接編輯那個 case。表格多一欄「ARB」（Test ID 定義／✎ 已編輯，黃底）。匯入與編輯都過 `arbmodule.validate`。編輯內容存在 settings.json（`case_ovr`），跑 ARB 時 `arbtpl.build` 套用覆寫，`info.json` 註明 `edited`。新函式 `arbtpl.case_override`、`case_csv_name`、`case_no_from_name`；`case_rows` 多回傳「已編輯」。
+- **④ 碟機資訊**：設定列右邊空白處放「碟機資訊」框：測試主機作業系統（OS、版本／核心、主機名稱、CPU、主機板；Windows `@sysinfo`、Linux os-release／uname／cpuinfo／DMI，連上就讀一次）＋每顆碟的型號、序號、韌體、容量、Link（Gen 寫法）、PCIe BDF、裝置，自動 rescan 時多「判定」。新函式 `nvmehost.host_os`、`os_rows`、`info_rows`。
+- **② 輸出通道按鈕帶模組型號**：N6705 連上後讀 `SYST:CHAN:MOD?`（只問有模組的通道）→ 按鈕「CH3／N6762A」，沒插模組顯示「無模組」；「N6705 輸出」燈條也帶型號。新函式 `n6705.module_models`。
+- **拿掉右欄「擷取結果」卡**：畫面不再顯示，存檔、summary、報告不變。
+- 測試：`tests` 96 passed（新增 `test_case_arb_io.py`：檔名對應、覆寫只影響該 case、describe 標 edited、碟機資訊列、Windows／Linux 作業系統解析、模組型號）＋ `gui_smoke_simple.py` 8 項（新增：匯出 6 個 CSV → 改 Case 2 匯入 → 表格「✎ 已編輯」、雙擊對話框有顯示、autosave 存 case_ovr；碟機資訊與作業系統真的顯示在 ④ 右邊；CH 按鈕「CH3／N6762A」、沒插模組「無模組」；擷取結果卡不在畫面）。**實機（N6705 SYST:CHAN:MOD?、w2agent @sysinfo、匯入的 CSV 下載到 N6705）未驗證。**
+
 ## 0.013 認到 NVMe 才跑下一個 case（2026-12-02 使用者：「每個test case loop 認到nvme 後再跑下個test case loop 一直重復，並紀錄波形和report 可行嗎?」）
 
 - ④ 新增「**認到 NVMe 才跑下一個 case**」（預設勾）＋「最多等 120 s」：每個 case 跑完照舊擷取、存波形，接著自動 rescan；判定不是 OK（掉盤／降速…）就一直再 rescan，**認到才跑下一個 case**，循環一直重複。超過最多等的秒數還認不到 → 停止擷取（波形與檔案保留、N6705 輸出不關，留現場），一樣產生 報告.html。
@@ -54,7 +62,7 @@
 
 ## 0.008 再簡化：只留 ARB＋兩台擷取＋自動認碟；新增 N6705 ARB 設定頁（不限 Test ID）（2026-12-02 使用者：「把雙示波器+6705 再簡化」「控制ARB 加兩台示波器波形抓取」「多一個自動認碟功能，因為Nvme rescan」「做一個6705 ARB 設定頁面 不局限test id」）
 
-- **畫面只剩四塊**：① 儀器連線、② N6705 ARB 設定、③ 觸發＋擷取、④ 自動認碟；右欄 兩台實機畫面、擷取結果、NVMe 認碟（啟用時）。工具列主要按鈕改成 **⚡ ARB＋擷取**，另有 ■ 停止、▶ 只擷取（不跑 ARB）、⛔ N6705 安全中止、📷 存上下實圖。
+- **畫面只剩四塊**：① 儀器連線、② N6705 ARB 設定、③ 觸發＋擷取、④ 自動認碟；右欄 兩台實機畫面、Rail 時序整理、NVMe 認碟（啟用時；擷取結果卡 0.014 拿掉）。工具列主要按鈕改成 **⚡ ARB＋擷取**，另有 ■ 停止、▶ 只擷取（不跑 ARB）、⛔ N6705 安全中止、📷 存上下實圖。
 - **② N6705 ARB 設定頁不限 Test ID**：Test ID 3／5／10／11／12 照舊，加「✎ 自訂 ARB」= Autotest_tool 共用的 N6705 ARB 模組（`u2core.arbmodule.ArbPanel`）：Step／Ramp／Staircase／Staircase Down＋Up／User Defined 點表／Sine／Pulse／Trapezoid／Exponential／Constant Dwell／Sequence，加 ON-OFF-ON、OFF-ON-OFF；參數同 N6705 前面板、可匯入／匯出 N6705 CSV、存預設集、看 SCPI。新範本 `arbtpl` `CUSTOM`（Continuous 不能配擷取 → 擋下）。CH 跟上方輸出通道連動。
 - **④ 自動認碟**：原本藏在 ⑧ 裡的 Linux NVMe rescan 獨立成一塊；勾啟用後「ARB／上電擷取後自動 rescan 判定」預設開。`paramiko` 加進 `requirements.txt` 與 exe（原本排除，exe 不能 SSH）；`run.bat`／`build.bat` 舊 `.venv` 沒有 `paramiko` 會自動補裝。
 - **拿掉**：DUT 規格／電源設計表判比（`speccmp.py`、`specs/`）、通道＋bus name 表與 V/div 讀寫、P1–P24、上電時序、突波雜訊（`noise.py`）、合一張、讀回／寫入儀器設定。擷取不再存 pmeas／時序／突波檔；`summary.csv` 只留 序號、時間、方向、觸發方式、輔觸發、檔案數、資料夾、備註、ARB、NVMe 欄。bus name、對時、主輔同步、Auto scale 仍在連線後背景自動做。

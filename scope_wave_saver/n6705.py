@@ -80,6 +80,7 @@ class SimN6705(N6705):
         self.bus = bus
         self.loaded, self.labels, self.armed, self.out = {}, {}, set(), {}
         self.dc = {}                      # 電源手動：VOLT 設定值（MEAS:VOLT? 讀回）
+        self.mods = dict(SIM_MODS)        # 模擬插的模組（SYST:CHAN:MOD? 讀回）
         self.sent = []
 
     def _chk(self):
@@ -154,6 +155,10 @@ class SimN6705(N6705):
         if c.startswith("OUTP?"):
             ch = (_chans(c) or [1])[0]
             return "1" if self.out.get(ch) else "0"
+        if c.startswith("SYST:CHAN:MOD"):
+            return ",".join(self.mods.get(ch, "") for ch in (_chans(c) or [1, 2, 3, 4]))
+        if c.startswith("SYST:CHAN:LIST?"):
+            return "(@" + ",".join(str(ch) for ch in sorted(self.mods)) + ")"
         if c.startswith("MEAS:VOLT?"):
             ch = (_chans(c) or [1])[0]
             return f"{self.dc.get(ch, 0.0) if self.out.get(ch) else 0.0:.4f}"
@@ -224,6 +229,32 @@ def installed_channels(dev):
     except Exception:  # noqa: BLE001
         pass
     return chans
+
+
+SIM_MODS = {1: "N6762A", 2: "N6754A", 3: "N6762A", 4: "N6731B"}   # 示範模式的模組
+
+
+def module_models(dev, chans=None):
+    """各通道插的模組型號：SYST:CHAN:MOD? (@1,3) → 「N6762A,N6762A」→ {1: "N6762A", 3: "N6762A"}
+    （N6705C 手冊 SYSTem:CHANnel:MODel?；2026-12-02 使用者：「CH1/CH2/CH3/CH4 那個輸出，模組名也要有」）。
+    只問有模組的通道（沒插的通道會逾時）；讀不到 → {}。結果記在 dev 上，同一次連線只問一次。"""
+    got = getattr(dev, "_mods", None)
+    if got is not None:
+        return got
+    chans = tuple(chans or installed_channels(dev))
+    out = {}
+    try:
+        r = str(dev.q(f"SYST:CHAN:MOD? (@{','.join(str(c) for c in chans)})"))
+        names = [x.strip().strip('"') for x in r.split(",")]
+        if len(names) == len(chans):
+            out = {c: n for c, n in zip(chans, names) if n and n not in ("0", "NONE")}
+    except Exception:  # noqa: BLE001
+        out = {}
+    try:
+        dev._mods = out
+    except Exception:  # noqa: BLE001
+        pass
+    return out
 
 
 def output_states(dev, chans=None):

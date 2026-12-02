@@ -89,6 +89,7 @@ def main():
     # 1. 總覽（Test ID 3）
     app = _app()
     _grab(app, os.path.join(IMG, "01_總覽.png"))
+    _spin(app, 1.0)                                   # 等 N6705 讀回模組型號（CH 按鈕）
     _grab(app, os.path.join(IMG, "02_ARB_TestID.png"), _card(app, "arb"))
     _grab(app, os.path.join(IMG, "04_觸發擷取.png"), _card(app, "trig"))
     _grab(app, os.path.join(IMG, "09_工具列.png"), app.btn_arb.master)
@@ -121,6 +122,12 @@ def main():
     app.v["folder"].set(out)
     app._pick_tpl("SV11")
     app.v["arb_SV11_t"].set("10/20/30")
+    _spin(app, 0.6)
+    w = app._case_edit(1)                             # 雙擊 case 2 → 編輯這個 case 的 ARB
+    w.geometry("1100x720+100+60")
+    _spin(app, 1.0)
+    _grab(app, os.path.join(IMG, "11_case_ARB編輯.png"), w)
+    w.destroy()
     app._nvme_sim_seq = "ok,ok,drop"
     app.v["nvme_on"].set(True)
     app._nvme_toggle()
