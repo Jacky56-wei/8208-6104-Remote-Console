@@ -111,35 +111,72 @@ class AutoFind(unittest.TestCase):
         self.assertIn("NI-VISA", str(cm.exception))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class PsuChannels(unittest.TestCase):
-    """12-02 實機：N6705C 只有 CH1、CH3 有模組；OUTP? (@2) 不回應 → 每 11 s VISA 逾時、一直斷線重連"""
+    """12-02 實機：N6705C CH1 是 Double Wide（CH2 不存在）；OUTP? (@2) 不回應 → 不能讓整條連線被判斷線"""
+
+    class Inst:
+        timeout = 10000
+
+        def __init__(self):
+            self.cleared = 0
+
+        def clear(self):
+            self.cleared += 1
 
     class Dev:
         sim = False
 
-        def __init__(self, reply="(@1,3)"):
-            self.reply, self.asked = reply, []
+        def __init__(self):
+            self.asked, self.inst = [], PsuChannels.Inst()
 
         def q(self, c):
             self.asked.append(c)
-            if c == "SYST:CHAN:LIST?":
-                if self.reply is None:
-                    raise RuntimeError("no")
-                return self.reply
-            if c in ("OUTP? (@2)", "OUTP? (@4)"):
+            if c == "OUTP? (@2)":
                 raise TimeoutError("VI_ERROR_TMO")
             return "1" if c == "OUTP? (@3)" else "0"
 
-    def test_only_installed_channels_polled(self):
+    def test_silent_channel_skipped_not_raised(self):
         d = self.Dev()
-        self.assertEqual(n6705.output_states(d), {1: False, 3: True})
-        self.assertNotIn("OUTP? (@2)", d.asked)
+        self.assertEqual(n6705.output_states(d), {1: False, 3: True, 4: False})
+        self.assertEqual(d.inst.cleared, 1)
+        self.assertEqual(d.inst.timeout, 10000)                    # 逾時設定恢復
+        d.asked.clear()
         n6705.output_states(d)
-        self.assertEqual(d.asked.count("SYST:CHAN:LIST?"), 1)       # 同一次連線只問一次
+        self.assertNotIn("OUTP? (@2)", d.asked)                    # 之後不再問 CH2
 
-    def test_list_unreadable_falls_back_to_all(self):
-        self.assertEqual(n6705.installed_channels(self.Dev(reply=None)), (1, 2, 3, 4))
+
+class BusNameReadback(unittest.TestCase):
+    """12-02 實機：8208HD bus name 回報 OK 但名稱沒變 → Alias 寫完讀回，對不上就改寫 Label"""
+
+    def test_alias_mismatch_falls_back_to_label(self):
+        from scope_wave_saver import busname as BN
+        sent = []
+
+        def q(c):
+            if "Len(app.Acquisition.C1.Alias)" in c:
+                return "VBS 0"
+            if c == "CMR?":
+                return "0"
+            return "VBS "                                   # 讀回空白（沒寫進去）
+        r = BN.set_names(sent.append, q, [(1, "CORE"), (2, "DDRVPP")], log=None)
+        self.assertEqual(len(r["bad"]), 2)
+        self.assertTrue(any("LabelsText = \"CORE\"" in c for c in sent), sent)
+
+    def test_alias_ok_no_label(self):
+        from scope_wave_saver import busname as BN
+        sent = []
+
+        def q(c):
+            if "Len(" in c:
+                return "VBS 0"
+            if c == "CMR?":
+                return "0"
+            return "VBS CORE"
+        r = BN.set_names(sent.append, q, [(1, "CORE")], log=None)
+        self.assertEqual(r["bad"], [])
+        self.assertFalse(any("LabelsText" in c for c in sent))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -194,34 +194,44 @@ def start(dev, chans, output_on=True):
 
 
 def installed_channels(dev):
-    """有插模組的通道（SYST:CHAN:LIST? → 例 (@1,3)）；讀不到 → (1, 2, 3, 4)。結果記在 dev 上，同一次連線只問一次。
-    2026-12-02 實機：N6705C 只有 CH1、CH3 有模組，問 OUTP? (@2) 沒有回應 → 每 11 s 一次 VI_ERROR_TMO、
-    N6705 一直「斷線→重連」，擷取每次在 arm 時被打斷，ARB 從沒跑。"""
-    got = getattr(dev, "_chans", None)
-    if got:
-        return got
-    import re
-    chans = (1, 2, 3, 4)
-    try:
-        r = str(dev.q("SYST:CHAN:LIST?"))
-        nums = tuple(sorted({int(x) for x in re.findall(r"\d+", r.split("@", 1)[-1]) if 1 <= int(x) <= 4}))
-        if nums:
-            chans = nums
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        dev._chans = chans
-    except Exception:  # noqa: BLE001
-        pass
-    return chans
+    """可以問的通道（會回應 OUTP? 的）。一開始 CH1–CH4，問過沒回應的通道記在 dev._bad，之後不再問。
+    2026-12-02 實機：N6705C 的 CH1 是 Double Wide 模組（佔 CH1＋CH2 兩格）、CH4 是電子負載；問 OUTP? (@2) 不回應
+    → 10 s VISA 逾時 → 原本整條連線被判斷線重連，每 11 s 一次，擷取一直被打斷、ARB 從沒跑。
+    （SYST:CHAN:LIST? 這台也不回應，所以不用它。）"""
+    bad = getattr(dev, "_bad", set())
+    return tuple(c for c in (1, 2, 3, 4) if c not in bad)
 
 
 def output_states(dev, chans=None):
     """各通道輸出 ON/OFF（OUTP? (@n) → 1/0）→ {ch: bool}；GUI 的「N6705 輸出」燈條每 0.5 s 問一次。
-    只問有插模組的通道（沒插的通道 OUTP? 不回應 → VISA 逾時）"""
+    某通道沒回應 → 記成不能問（dev._bad）、清掉 VISA 緩衝，不往外丟例外（燈條讀不到不能讓 N6705 被判斷線）"""
     out = {}
+    if not hasattr(dev, "_bad"):
+        try:
+            dev._bad = set()
+        except Exception:  # noqa: BLE001
+            pass
     for ch in (chans or installed_channels(dev)):
-        r = str(dev.q(f"OUTP? (@{int(ch)})")).strip().upper()
+        inst = getattr(dev, "inst", None)
+        old = getattr(inst, "timeout", None)
+        try:
+            if inst is not None and old:
+                inst.timeout = 2000                     # 燈條：最多等 2 s
+            r = str(dev.q(f"OUTP? (@{int(ch)})")).strip().upper()
+        except Exception:  # noqa: BLE001
+            getattr(dev, "_bad", set()).add(int(ch))
+            try:
+                if inst is not None:
+                    inst.clear()                        # 丟掉沒回應的那筆，下一個指令才不會錯位
+            except Exception:  # noqa: BLE001
+                pass
+            continue
+        finally:
+            try:
+                if inst is not None and old:
+                    inst.timeout = old
+            except Exception:  # noqa: BLE001
+                pass
         out[int(ch)] = r.split(",")[0] in ("1", "ON", "+1")
     return out
 

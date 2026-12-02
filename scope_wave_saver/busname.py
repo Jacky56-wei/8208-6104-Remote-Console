@@ -59,16 +59,25 @@ def set_names(write, query, pairs, mode="name", log=print, clear_empty=False):
     → {"alias": True/False/None, "set": [(ch, 顯示名稱)]}"""
     mode = mode if mode in MODES else "name"
     alias_ok = probe_alias(query) if mode in ("name", "both") else None
-    done = []
+    done, bad = [], []
     for ch, name in pairs:
         ch = int(ch)
         blank = not str(name or "").strip()
         if blank and not clear_empty:
             continue
+        need_label = False
         if alias_ok:
             a = alias_text(name, ch)
             write(f"VBS 'app.Acquisition.C{ch}.Alias = \"{a}\"'" if a else f"VBS 'app.Acquisition.C{ch}.RemoveAlias'")
-        if mode in ("label", "both") or (mode == "name" and alias_ok is False):
+            if a:                                       # 12-02 實機：8208HD 回報 OK 但名稱沒變 → 寫完讀回比對
+                try:
+                    got = _vbs_val(query(f"VBS? 'return=app.Acquisition.C{ch}.Alias'")).strip().strip('"')
+                except Exception:  # noqa: BLE001
+                    got = None
+                if got is not None and got != a:
+                    bad.append(f"C{ch} Alias 讀回「{got}」≠「{a}」→ 改寫 Label")
+                    need_label = True
+        if mode in ("label", "both") or need_label or (mode == "name" and alias_ok is False):
             for c in (label_off_cmds(ch) if blank else label_cmds(ch, name)):
                 write(c)
         done.append((ch, "" if blank else label_text(name, ch)))
@@ -76,7 +85,9 @@ def set_names(write, query, pairs, mode="name", log=print, clear_empty=False):
         how = {"name": "通道名稱 Alias", "label": "波形 Label", "both": "Alias + Label"}[mode]
         log(f"bus name（{how}）：" + "、".join(f"C{c}={n or '(清除)'}" for c, n in done)
             + ("" if alias_ok is not False else "；這台 MAUI 不支援 Alias → 改寫 Label"))
-    return {"alias": alias_ok, "set": done}
+    if log and bad:
+        log("⚠ " + "；".join(bad))
+    return {"alias": alias_ok, "set": done, "bad": bad}
 
 
 def read_names(query, chs):
