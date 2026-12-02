@@ -1615,14 +1615,14 @@ class WaveSaverUI(tk.Tk):
         stack = SashStack(body.right, store=self.ui_store, group="right", defaults={"shots": 3.0, "railt": 1.6, "nvme": 1.0})
         stack.pack(fill="both", expand=True, padx=(6, 0))
         self.right_stack = stack
-        rf = self._right_card("shots", "波形（整頁、自動縮放）／兩台實機畫面", default_open=True, weight=3.4)
+        rf = self._right_card("shots", "波形／實機畫面／PJ2 設計對照", default_open=True, weight=3.4)
         tb = ttk.Frame(rf)
         tb.pack(fill="x")
         # 2026-12-02 使用者：「這個 UI 要把整個 waveform 放至整個頁面，正確觀察區域（auto scale）」
         # 「WR8208 那支 GitHub 程式有這個波形呈現功能」→ 預設看 PC 畫的波形（waveview）；實機畫面切換看
         self.v_view = tk.StringVar(self, value="波形")
         self.view_btns = {}
-        for key, txt in (("波形", "〰 波形"), ("實機", "📷 實機畫面")):
+        for key, txt in (("波形", "〰 波形"), ("實機", "📷 實機畫面"), ("設計", "📐 PJ2 設計對照")):
             b = tk.Button(tb, text=txt, font=(self.fam, 10, "bold"), bd=2, relief="raised", cursor="hand2", padx=10,
                           command=lambda key=key: self._pick_view(key))
             b.pack(side="left", padx=(0, 4))
@@ -1635,6 +1635,15 @@ class WaveSaverUI(tk.Tk):
         self.Tip(cb_live, "📷 實機畫面每隔「更新」秒讀一次兩台 SCREEN_DUMP；擷取中自動暫停")
         from .waveview import WaveView
         self.wave = WaveView(rf, fam=self.fam, tip=self.Tip)
+        # 2026-12-03 使用者：「把 PJ2 each Vol mean／rail-rail 時序／SS time 帶入 UI 說明（用圖片表示方便與實際對照）」
+        self.design_box = tk.Frame(rf, bg="#FFFFFF")
+        self.design_img = tk.Label(self.design_box, bg="#FFFFFF", anchor="n")
+        self.design_img.pack(fill="both", expand=True)
+        self._design_src = None
+        self.design_box.bind("<Configure>", lambda _e: self.after_idle(self._fit_design))
+        self.Tip(self.view_btns["設計"], "PJ2-GW3T84P（M.2 3.3 V）設計：每個 rail 的電壓 typ／min–max、RT5147 POR 上電時間槽（以 CORE 開始為 0）、"
+                                        "soft-start；擷取後疊上實測（虛線）並列實測穩定平均 V、開始時間、SS 對照。"
+                                        "設計值讀 Autotest_tool（dut_power M.2 設計表、u2core.designspec），非正式規格")
         self.shot_box = ttk.Frame(rf)
         hd = tk.Frame(self.shot_box, bg=self.head_c)
         hd.pack(fill="x", pady=(4, 0))
@@ -1697,17 +1706,50 @@ class WaveSaverUI(tk.Tk):
                                     f"{self.v['trig_level'].get()} V）" + ("　示意圖（未連實機）" if self.demo else ""))
 
     def _pick_view(self, key):
-        """右上：〰 波形（PC 畫、整頁自動縮放）／📷 實機畫面（兩台 SCREEN_DUMP）"""
+        """右上：〰 波形（PC 畫、整頁自動縮放）／📷 實機畫面（兩台 SCREEN_DUMP）／📐 PJ2 設計對照（圖）"""
         self.v_view.set(key)
-        wave = key == "波形"
-        (self.shot_box if wave else self.wave).pack_forget()
-        (self.wave if wave else self.shot_box).pack(fill="both", expand=True, pady=(4, 0))
+        boxes = {"波形": self.wave, "實機": self.shot_box, "設計": self.design_box}
+        for k, b in boxes.items():
+            if k != key:
+                b.pack_forget()
+        boxes[key].pack(fill="both", expand=True, pady=(4, 0))
+        wave = key != "實機"
+        if key == "設計":
+            if not self._design_src:
+                self._design_make()
+            self.after_idle(self._fit_design)
         for k, b in self.view_btns.items():
             sel = k == key
             b.configure(bg=self.head_c if sel else "#f6f8fa", fg="#ffffff" if sel else "#1f2328",
                         relief="sunken" if sel else "raised", activebackground=self.head_c if sel else "#eaeef2")
         if not wave:
             self.after_idle(self._fit_shots)
+
+    def _design_make(self):
+        """還沒擷取 → 只畫設計（存到設定資料夾）"""
+        from . import designref as DR
+        try:
+            import tempfile
+            self._design_src = DR.png(os.path.join(tempfile.gettempdir(), "ScopeWaveSaver_PJ2設計對照.png"),
+                                      title="（還沒擷取：只有設計值）")
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ PJ2 設計對照圖：{type(e).__name__}: {e}")
+
+    def _fit_design(self):
+        """設計對照圖縮放到框（等比例）"""
+        p = self._design_src
+        w, h = self.design_box.winfo_width(), self.design_box.winfo_height()
+        if not p or not os.path.isfile(p) or w < 50 or h < 50:
+            return
+        try:
+            from PIL import Image, ImageTk
+            im = Image.open(p)
+            k = min(w / im.width, h / im.height)
+            im = im.resize((max(1, int(im.width * k)), max(1, int(im.height * k))), Image.LANCZOS)
+            self._design_tk = ImageTk.PhotoImage(im)
+            self.design_img.configure(image=self._design_tk)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ PJ2 設計對照圖顯示：{type(e).__name__}: {e}")
 
     def _wave_show(self, d):
         """擷取完成 → 波形檢視（輔在上、主在下；名稱、單位照通道設定）"""
@@ -2112,6 +2154,10 @@ class WaveSaverUI(tk.Tk):
                 for m, p in d["pngs"].items():
                     self.shots[m]["src"] = p
                 self._fit_shots()
+                if d.get("design_png"):
+                    self._design_src = d["design_png"]
+                    if self.v_view.get() == "設計":
+                        self._fit_design()
                 try:
                     self._wave_show(d)
                 except Exception as e:  # noqa: BLE001

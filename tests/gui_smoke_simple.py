@@ -228,6 +228,15 @@ class SimpleGuiTest(unittest.TestCase):
             self.assertTrue(10.5 < float(rows[0][3]) < 13.5, rows[0])          # 12-02：VIN 電壓平均（V）
             # 12-02：擷取後波形檢視自動填滿（12 條軌）、時間窗自動縮到觀察區（比整段窄）、畫布真的有尺寸
             self.assertEqual(len(a.wave.traces), 12)
+            # 12-03：📐 PJ2 設計對照（擷取後是這次的對照圖、圖真的顯示在框裡）
+            self.assertTrue(a._design_src and a._design_src.endswith("PJ2設計對照.png"), a._design_src)
+            self.assertTrue(os.path.isfile(a._design_src))
+            a._pick_view("設計")
+            self._spin(0.6)
+            self.assertTrue(self._shown(a.design_img))
+            self.assertGreater(a._design_tk.width(), 400)
+            a._pick_view("波形")
+            self._spin(0.3)
             f0, f1 = a.wave.win
             from scope_wave_saver.waveview import full_window
             g0, g1 = full_window(a.wave._waves())

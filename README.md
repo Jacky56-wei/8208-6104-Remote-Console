@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.019 PJ2 設計對照圖：各 rail 電壓、rail→rail 時序、SS time（2026-12-03 使用者：「把PJ2 each Vol mean/rail-rail時序/SS time 帶入ＵＩ說明（用圖片表示方便與實際對照)」）
+
+- 右欄最上面多一個「**📐 PJ2 設計對照**」（跟〰 波形、📷 實機畫面切換）：一張圖，左邊是上電時序圖（時間以 CORE 開始為 0；實線 = 設計斜坡、虛線 = 實測波形，正規化後對齊實測 CORE 開始），右邊是對照表（設計 V typ／min–max vs **實測穩定平均 V**，在範圍內綠、超出紅；**開始時間** 設計｜實測；**SS（0–100 %）** 設計｜實測；電源來源）。
+- 設計值一律從 Autotest_tool 讀（單一來源）：電壓 = `dut_power/M2_3V3_PowerIC_DesignSpec.json`（PJ2-GW3T84P 4AX schematic＋RT5147WSC-01 POR）；時間槽／soft-start／nRESET = `u2core.designspec` 的 `M2_START_MS`、`M2_SOFTSTART_RANGE_MS`、`M2_RSTN_DELAY_MS`。換算：CORE／PHYIO 0、DDRVPP +1.25、DDRIO +2.25、NFCORE +2.50、NFIO +3.00（NFCORE PG 後＋TPS62826 延遲）、RSTn +8.25 ms（CORE POK＋8 ms）；GPIO EN = P_SB，不在 RT5147 POR，看實測。讀不到 Autotest_tool 時用內建備用值並在圖上註明。
+- 每次擷取存 `<序號>_PJ2設計對照.png`（在該次資料夾）；還沒擷取時只畫設計值。設計值非正式規格，只記錄對照、不判 PASS／FAIL。
+- 新模組 `designref.py`（`load`、`measured`、`compare_rows`、`png`）。
+- 測試：新增 `test_designref.py`（設計值讀自 Autotest_tool、時間換算、對照表在／超出範圍、開始時間與 SS 換算、出圖 1600×900）；`gui_smoke_simple.py`：擷取後對照圖是這次的、切到「📐 PJ2 設計對照」真的顯示；`gui_audit_text_clip.py` 1920×1080 → 0 處。`tests` 105 passed、GUI 8 passed。**示範模式的波形是 EQ1 12 V 模擬，實測欄會跟 PJ2 設計對不上（圖上標 DEMO）；實機未驗證。**
+
 ## 0.018 全面檢查：文字顯示不完整、流程問題（2026-12-02 使用者：「全面檢查是否有流程問題？文字顯示不完整」）
 
 - **新增 `tests/gui_audit_text_clip.py`**（做法同 All in Test 的同名檢查）：走過開程式、每個 Test ID／自訂 ARB、CH2／CH4 展開、④ 認碟、擷取中、擷取完成、疊圖、實機畫面、case ARB 編輯對話框，找 Label／按鈕／勾選字被切掉、被外框切掉、表格表頭與內容放不下、唯讀欄位值放不下。修完 **1920×1080、1600×900 都 0 處**（1366×768 右欄太窄仍有幾處，主要解析度是 1920×1080）。

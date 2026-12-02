@@ -653,6 +653,17 @@ class Capture:
                 self.rail_stats.save_csv(os.path.join(self.run_dir, "rail_時序整理.csv"))
             except OSError as e:
                 self.log(f"⚠ rail_時序整理.csv 寫入失敗：{e}")
+        # ---- PJ2 設計對照圖（2026-12-03 使用者：「把 PJ2 each Vol mean／rail-rail 時序／SS time 帶入 UI 說明（用圖片表示）」）
+        design_png = None
+        if c.get("design_ref", True) and sq_rows:
+            try:
+                from . import designref as DR
+                design_png = DR.png(os.path.join(folder, f"{pre}PJ2設計對照.png"), waves, sq_rows,
+                                    title=f"#{seq} {t_trig:%H:%M:%S}" + (f"　{dtx}" if dtx else ""),
+                                    demo=any(getattr(getattr(ln, "dev", None), "sim", False) for ln in (ms, ss)))
+                files.append(design_png)
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ 第 {seq} 次 PJ2 設計對照圖失敗：{type(e).__name__}: {e}")
         # ---- 上電後自動 NVMe rescan（選用；背景執行，等結果再寫 summary）
         if not self._arb_on() and dirn == "up":
             self._nvme_kick(seq, "上電擷取後", max(self._nv.n["settle_s"] - (_dt.datetime.now() - t_trig).total_seconds(), 0.0)
@@ -679,7 +690,7 @@ class Capture:
                  + ("" if s_ok else "（輔未觸發）") + ("（未觸發 → 強制擷取）" if forced else "") + (f"；{dtx}" if dtx else ""))
         return {"forced": forced, "seq": seq, "N": n_tot, "time": t_trig.strftime("%H:%M:%S"), "folder": folder, "files": files,
                 "stack": out, "pngs": {ss.model: sp, ms.model: mp}, "waves": waves, "slave_ok": s_ok, "direction": dirn,
-                "rail_rows": self.rail_stats.rows(),
+                "rail_rows": self.rail_stats.rows(), "design_png": design_png,
                 "nvme": getattr(self, "_nvme_last", None)}
 
     BASE_COLS = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "檔案數", "資料夾", "備註"]

@@ -199,6 +199,8 @@ def main(argv=None):
     take("波形 疊圖")
     app._pick_view("實機")
     take("📷 實機畫面")
+    app._pick_view("設計")
+    take("📐 PJ2 設計對照")
     w = app._case_edit(0)
     pass
     pump(app, 1.0)

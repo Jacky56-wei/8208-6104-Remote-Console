@@ -138,6 +138,20 @@ def main():
     _wait_cap(app)
     _grab(app, os.path.join(SHOTS, "ui_main.png"))
     _grab(app, os.path.join(IMG, "12_波形檢視.png"), _card(app, "shots"))
+    import numpy as np                                # 12-03 PJ2 設計對照圖（原圖；用上電的示範波形，才有時序虛線）
+    from scope_wave_saver import designref as DR, sequencing as SQ
+    from scope_wave_saver.lecroy import sim_waves
+    w = {}
+    for m in ("8208HD", "6104B"):
+        for ch, tw in sim_waves(m, t0=-8e-3, t1=10e-3, rng=np.random.default_rng(1), direction="up").items():
+            w[(m, ch)] = tw
+    DR.png(os.path.join(IMG, "14_PJ2設計對照.png"), w, SQ.analyze(w, direction="up"), title="#1 上電", demo=True)
+
+    app._pick_view("設計")
+    _spin(app, 0.8)
+    _grab(app, os.path.join(IMG, "15_PJ2設計對照_UI.png"), _card(app, "shots"))
+    app._pick_view("波形")
+    _spin(app, 0.3)
     app.wave.mode.set("疊圖")
     app.wave.redraw()
     _spin(app, 0.5)

@@ -27,6 +27,8 @@ hidden = U2 + ["scope_wave_saver.gui", "scope_wave_saver.capture", "scope_wave_s
                "scope_wave_saver.visa", "scope_wave_saver.lecroy", "scope_wave_saver.arbtpl", "scope_wave_saver.n6705",
                "scope_wave_saver.nvmecheck", "scope_wave_saver.nvmehost",          # 12-02 自動認碟（Linux SSH NVMe rescan）
                "scope_wave_saver.railstat",                                       # 12-02 Rail 時序整理表
+               "scope_wave_saver.waveview", "scope_wave_saver.designref",         # 12-02 波形檢視、12-03 PJ2 設計對照
+               "u2core.designspec", "u2core.powerprofile", "u2core.plpparams",
                "paramiko", "matplotlib.backends.backend_agg", "matplotlib.backends.backend_tkagg", "PIL.ImageTk",
                "PIL._tkinter_finder", "pyvisa"]
 try:
@@ -38,7 +40,8 @@ a = Analysis(
     ["run_gui.py"],
     pathex=[os.path.abspath("."), TOOL],
     datas=[(os.path.join("scope_wave_saver", "assets"), os.path.join("scope_wave_saver", "assets")),
-           (os.path.join(TOOL, "assets", "ssstc_logo_28.png"), "assets")],   # HTML 報告抬頭 logo（u2core.htmlreport._asset）
+           (os.path.join(TOOL, "assets", "ssstc_logo_28.png"), "assets"),    # HTML 報告抬頭 logo（u2core.htmlreport._asset）
+           (os.path.join(TOOL, "dut_power", "M2_3V3_PowerIC_DesignSpec.json"), "dut_power")],   # 12-03 PJ2 設計對照
     hiddenimports=hidden,
     excludes=["PySide6", "PyQt5", "PyQt6", "scipy", "openpyxl", "pycosmicsdk"],   # 12-02：paramiko 要打包（自動認碟 SSH）
     noarchive=False,
