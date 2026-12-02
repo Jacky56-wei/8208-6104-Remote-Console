@@ -455,16 +455,8 @@ def draw_rail(ax, x, waves, fam=None):
 
 
 def _cjk():
-    try:
-        from matplotlib import font_manager as fm
-        have = {f.name for f in fm.fontManager.ttflist}
-        for n in ("Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans CJK JP", "WenQuanYi Zen Hei", "Noto Sans TC",
-                  "PingFang TC", "Microsoft YaHei", "SimHei"):
-            if n in have:
-                return n
-    except Exception:  # noqa: BLE001
-        pass
-    return None
+    from .fonts import cjk
+    return cjk()
 
 
 def draw_grid(fig, rows, waves, title=""):

@@ -46,7 +46,8 @@ def make(path, model, names, units=None, size=(1920, 1080), trig="C8 ↓ 0.90 V"
     ax.set_yticks([])
     for s in ax.spines.values():
         s.set_color("#777")
-    fam = ["Noto Sans CJK JP", "DejaVu Sans"]
+    from .fonts import family
+    fam = family()
     bw = 0.98 / (n + 1)
     for i, nm in enumerate(names):            # 下方 descriptor 方框（C1 … Cn）
         bx = fig.add_axes([0.01 + i * bw, 0.03, bw * 0.95, 0.14], facecolor="#111")

@@ -22,6 +22,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from . import fonts as FN
+
 
 from .tooldir import setup as _tool_setup  # noqa: E402
 _TOOL = _tool_setup() or os.environ.get("U2_TOOL_DIR") or ""   # 自動找 Autotest_tool（見 tooldir.py）
@@ -1110,7 +1112,7 @@ class WaveSaverUI(tk.Tk):
         d = SQ.DIR_TXT.get(SQ.direction_of(rows), "")
         order = SQ.sequence_text(rows)
         self.v_seq_sum.set(f"{title}{d}順序：{order}" + (f"　判定 {ov}" if ov else ""))
-        SQ.draw(self.fig_seq, rows, waves, ref=self.v["seq_ref"].get(), fam=[self.fam, "Noto Sans CJK JP", "DejaVu Sans"])
+        SQ.draw(self.fig_seq, rows, waves, ref=self.v["seq_ref"].get(), fam=FN.family(self.fam))
         TF.fig_margins(self.fig_seq, left=0.13, right=0.84, top=0.94, bottom=0.08)   # 畫布矮時 x 軸標籤不被切
         self.cv_seq.draw_idle()
 
@@ -2409,7 +2411,7 @@ class WaveSaverUI(tk.Tk):
         fig = self.fig_arb
         fig.clear()
         ax = fig.add_subplot(111)
-        fam = [self.fam, "Noto Sans CJK JP", "DejaVu Sans"]
+        fam = FN.family(self.fam)
         cols = {1: "#F2C744", 2: "#3BB273", 3: "#0E9BD8", 4: "#E0457B"}
         msgs, sums = [], []
         try:
@@ -2888,13 +2890,13 @@ class WaveSaverUI(tk.Tk):
         self.fig.clear()
         if not any(self.waves.get(m) for m in (MASTER_DEF, SLAVE_DEF)):
             self.fig.text(0.5, 0.5, "尚未擷取（按 ▶ 擷取＋存檔 後顯示讀回的波形）", ha="center", va="center",
-                          fontsize=12, color="#57606a", family=[self.fam, "Noto Sans CJK JP", "DejaVu Sans"])
+                          fontsize=12, color="#57606a", family=FN.family(self.fam))
             self.canvas.draw_idle()
             return
         merge = self.v_view.get() == "merge"
         stack = self.v["stack"].get()
         roles = ((SLAVE_DEF, "輔 SLAVE"), (MASTER_DEF, "主 MASTER"))      # 左 = 輔、右 = 主
-        fam = [self.fam, "Noto Sans CJK JP", "DejaVu Sans"]
+        fam = FN.family(self.fam)
         if merge:
             allw = [(m, role, i, w) for m, role in roles for i, w in (self.waves.get(m) or {}).items()]
             allw.sort(key=lambda x: name_rank(NAMES[x[0]][x[2] - 1] if 1 <= x[2] <= len(NAMES[x[0]]) else ""))

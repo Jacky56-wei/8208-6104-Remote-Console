@@ -10,6 +10,8 @@
 - **6104 跳「Reference clock unlock」**：All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），本工具不接 10 MHz → 連線時兩台都設回 Internal（`app.Acquisition.Horizontal.ReferenceClock`）。**只在讀回是 EXT 時才寫**：實機每次連線都寫，6104 在 1 s 內 USB 斷線（VI_ERROR_NCIC），重連又寫又斷。
 - ARB 下載回報錯誤時，逐條重送並讀 SYST:ERR?，紀錄寫出是哪個指令出錯（實機查到：先前的 -222／-420 是燈條問 CH2 留下的舊錯誤，下載前 *CLS 後就沒了）。
 - **ARB 啟動 `+309 Cannot initiate, voltage and current in FIXed mode`**：下載後補送 `VOLT:MODE ARB,(@ch)`（`u2core.arbmodule` 沒送；plp5 有）；安全中止時 `ABOR:TRAN` 後切回 `VOLT:MODE FIX`。
+- **存下來的圖中文變方框**（實機 Windows 沒有 Noto Sans CJK，終端機一直刷 `findfont … not found`）：新增 `scope_wave_saver/fonts.py`，只挑這台電腦有裝的 CJK 字型（Windows 為 Microsoft JhengHei），上電時序圖、合一張、突波圖都改用它。
+- **實機第一次跑通**（11:21，M.2 3.3 V、Test ID 3 t1 3.3 ms）：8208HD 在 RSTn 上升觸發，存到 GPIO／DDRIO／NFIO／NFCORE 上升與 RSTn（t = +0.18 ms）；6104B 沒跟著觸發（待查 Aux Out → EXT BNC）。
 - 測試：101 項通過（N6705 沒回應通道 1 項、bus name 讀回 2 項）。
 
 ## 0.007 實機試接修正：N6705 一直逾時斷線、畫面不再顯示假資料（2026-12-02）
