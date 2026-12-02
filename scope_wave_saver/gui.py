@@ -1752,6 +1752,11 @@ class WaveSaverUI(tk.Tk):
                 return True, "模擬示波器：DATE 略過"
             from u2core.scopeext import set_clock
             msg = set_clock(dev.w, dev.q)
+            if "✓" not in msg and "仍差" in msg:              # 12-02 實機：示波器 Date/Time 被鎖（SNTP／權限）→ 不當錯誤
+                import re as _re
+                d = _re.search(r"仍差 ([+-]?[\d.]+) s", msg)
+                return True, (f"示波器時鐘鎖住（差 {d.group(1)} s），不改；存檔時間一律用中控電腦" if d else
+                              "示波器時鐘鎖住，不改；存檔時間一律用中控電腦")
             return ("✓" in msg), msg
 
         def sync():
