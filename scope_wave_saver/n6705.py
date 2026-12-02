@@ -196,6 +196,15 @@ def download(dev, cfg, label=""):
         except Exception as e2:  # noqa: BLE001
             detail.append(f"逐條檢查中斷：{e2}")
         raise RuntimeError(f"{e}｜逐條檢查：" + ("；".join(detail) if detail else "逐條送都沒有錯誤（可能是時序／緩衝問題）")) from e
+    # 12-02 實機：+309 "Cannot initiate, voltage and current in FIXed mode" → 啟動前要把該通道切到 ARB 模式
+    #   （u2core.arbmodule.scpi 沒送；plp5/instruments.py 有送 VOLT:MODE ARB）
+    mode = f"{'CURR' if str(getattr(cfg, 'arb_type', 'VOLT')).upper().startswith('CURR') else 'VOLT'}:MODE ARB,(@{int(cfg.channel)})"
+    dev.w(mode)
+    from u2core.robust import syst_err
+    errs = syst_err(dev)
+    if errs:
+        raise RuntimeError(f"N6705 {mode} 回報錯誤：" + "；".join(errs))
+    cmds = list(cmds) + [mode]
     dev.sim_load(cfg, label)
     return cmds
 
@@ -265,7 +274,7 @@ def abort(dev, chans, output_off=True, keep=None):
     keep = keep or {}
     errs = []
     for ch in sorted({int(c) for c in chans} | set(keep)):
-        cmds = [f"ABOR:TRAN (@{ch})"]
+        cmds = [f"ABOR:TRAN (@{ch})", f"VOLT:MODE FIX,(@{ch})"]          # 12-02：中止後切回固定模式
         if ch in keep:
             cmds.append(f"VOLT {float(keep[ch]):g},(@{ch})")
         elif output_off:

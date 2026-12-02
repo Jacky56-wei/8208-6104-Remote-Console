@@ -8,7 +8,8 @@
 - **8208HD 通道名稱沒變**（使用者：「8208 ch name 沒改」「6104 是有變的」）：原本寫 Alias 後不檢查就回報 OK。改成寫完 `VBS? 'return=app.Acquisition.Cn.Alias'` 讀回比對，對不上 → 改寫波形 Label，紀錄寫出哪幾個 CH 讀回不符。
 - **ARB 下載誤報錯誤**（實機：`-222 Data out of range；-420 Query UNTERMINATED`）：其實是燈條問 CH2 留在錯誤佇列的舊錯誤，下載後讀 SYST:ERR? 就被當成下載失敗。改成燈條問失敗時、ARB 下載前都先 `*CLS`。
 - **6104 跳「Reference clock unlock」**：All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），本工具不接 10 MHz → 連線時兩台都設回 Internal（`app.Acquisition.Horizontal.ReferenceClock = "INT"`，讀回還是 EXT 會記失敗）。
-- ARB 下載回報錯誤時，逐條重送並讀 SYST:ERR?，紀錄寫出是哪個指令出錯。
+- ARB 下載回報錯誤時，逐條重送並讀 SYST:ERR?，紀錄寫出是哪個指令出錯（實機查到：先前的 -222／-420 是燈條問 CH2 留下的舊錯誤，下載前 *CLS 後就沒了）。
+- **ARB 啟動 `+309 Cannot initiate, voltage and current in FIXed mode`**：下載後補送 `VOLT:MODE ARB,(@ch)`（`u2core.arbmodule` 沒送；plp5 有）；安全中止時 `ABOR:TRAN` 後切回 `VOLT:MODE FIX`。
 - 測試：101 項通過（N6705 沒回應通道 1 項、bus name 讀回 2 項）。
 
 ## 0.007 實機試接修正：N6705 一直逾時斷線、畫面不再顯示假資料（2026-12-02）
