@@ -43,8 +43,17 @@ class SimpleGuiTest(unittest.TestCase):
 
     def test_cards_and_buttons_shown(self):
         a = self.app
-        for w in (a.btn_arb, a.btn_go, a.btn_stop, a.cv_arb.get_tk_widget(), a.shot_area, a.pb, a.tv_rail):
+        for w in (a.btn_arb, a.btn_go, a.btn_stop, a.cv_arb.get_tk_widget(), a.wave.cv.get_tk_widget(), a.pb, a.tv_rail):
             self.assertTrue(self._shown(w), w)
+        # 12-02：右上預設「〰 波形」（PC 畫、整頁自動縮放），切「📷 實機畫面」看兩台 SCREEN_DUMP
+        self.assertFalse(a.shot_area.winfo_ismapped())
+        a._pick_view("實機")
+        self._spin(0.3)
+        self.assertTrue(self._shown(a.shot_area))
+        self.assertFalse(a.wave.winfo_ismapped())
+        a._pick_view("波形")
+        self._spin(0.3)
+        self.assertTrue(self._shown(a.wave.cv.get_tk_widget()))
         self.assertEqual(sorted(k for k in a.folds if k != "conn"), ["arb", "nvme_cfg", "railt", "shots", "trig"])
         self.assertFalse(a.saved_txt.winfo_ismapped())       # 12-02：擷取結果不在 UI 顯示
         for k in ("SV3", "SV5", "SV10", "SV11", "SV12", "CUSTOM"):
@@ -217,6 +226,15 @@ class SimpleGuiTest(unittest.TestCase):
             self.assertEqual(rows[0][0], "VIN")
             self.assertEqual(rows[0][8], "參考")
             self.assertTrue(10.5 < float(rows[0][3]) < 13.5, rows[0])          # 12-02：VIN 電壓平均（V）
+            # 12-02：擷取後波形檢視自動填滿（12 條軌）、時間窗自動縮到觀察區（比整段窄）、畫布真的有尺寸
+            self.assertEqual(len(a.wave.traces), 12)
+            f0, f1 = a.wave.win
+            from scope_wave_saver.waveview import full_window
+            g0, g1 = full_window(a.wave._waves())
+            self.assertLess(f1 - f0, (g1 - g0) * 0.9)
+            cw = a.wave.cv.get_tk_widget()
+            self.assertGreater(cw.winfo_height(), 200)
+            self.assertAlmostEqual(a.wave.fig.get_size_inches()[0] * a.wave.fig.dpi, cw.winfo_width(), delta=4)
             self.assertEqual(a.tv_rail.heading("電壓 平均", "text"), "平均 V")
             # HTML 報告 Rail 表有「電壓 V」欄
             with open(os.path.join(a.cap.run_dir, "報告.html"), encoding="utf-8") as fh:
