@@ -20,7 +20,7 @@ class DefaultMode(unittest.TestCase):
         class Stop(Exception):
             pass
 
-        def fake(demo=True, layout=""):
+        def fake(demo=True, layout="", **_kw):
             seen["demo"] = demo
             raise Stop
         with mock.patch.object(gui, "WaveSaverUI", fake), mock.patch("scope_wave_saver.screenfit.dpi_aware", lambda: None):

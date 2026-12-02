@@ -7,19 +7,20 @@
   3. 主 MASTER 再 arm（同上）→ 等 pre-trigger 填滿（5·T/div + TRIG_DELAY，+ max(0.2 s, 5 %)）→「等觸發」
   4. 等主觸發：每 15 ms INR? bit0（每第 10 次改問 TRIG_MODE? = STOP）
   5. 主觸發後等輔（≤ SLAVE_WAIT_S）→ 兩台 WaitUntilIdle → 才讀
-  6. 讀：兩台 SCREEN_DUMP、開啟通道 Cn:WAVEFORM? ALL、P 量測（示波器值 ＋ PC 值）
-  7. 存：<序號>_畫面_上下.png（上下無縫）、兩台原始實圖、.trc / CSV / NPZ、P 量測 CSV、上 / 下電時序（含 slew rate）CSV ＋ PNG、info.json
+  6. 讀：兩台 SCREEN_DUMP、開啟通道 Cn:WAVEFORM? ALL
+  7. 存：<序號>_畫面_上下.png（上下無縫）、兩台原始實圖、.trc / CSV / NPZ、info.json
+     （2026-12-02 使用者：「控制 ARB 加兩台示波器波形抓取」「多一個自動認碟功能」→ 拿掉 P 量測、時序、突波雜訊、規格判比）
   ARB（N6705，cfg["arb"]）：兩台 arm 完 → 下載各通道 ARB（每次擷取用掃描的下一個值）→ OUTP ON → INIT:TRAN → *TRG
      → 等主觸發（逾時 = ARB 長度 + 1 s；沒觸發 = DUT 沒掉電 / 觸發條件沒成立）
        ● 2026-11-29 使用者：「沒觸發也可存波形 + auto scale」→ cfg["force_on_miss"]（預設開）：主送 FRTR 強制擷取
-         （輔沒跟就也送 FRTR），一樣存波形、算時序／突波、summary「觸發方式」= 未觸發 → 強制擷取；
-         存完兩台依 cfg["autoscale"] 做 Auto scale（VIN 範圍 = 這組 ARB 最高電壓），調完讀回 V/div、Offset → emit("vdiv")
-         帶回 GUI ③ 通道表。關掉 → 舊行為：summary 記「未觸發」、不存波形
+         （輔沒跟就也送 FRTR），一樣存波形、summary「觸發方式」= 未觸發 → 強制擷取；
+         存完兩台依 cfg["autoscale"] 做 Auto scale（VIN 範圍 = 這組 ARB 最高電壓），調完讀回 V/div → emit("vdiv")（寫紀錄）。
+         關掉 → 舊行為：summary 記「未觸發」、不存波形
      Test ID（SV3／5／10／11／12）：每個 case 一列寫到 TestID_結果.csv（Case | 條件 | Point | 觸發 | PC recognition | Notes）
      停止 / 錯誤 → N6705 安全中止（ABOR:TRAN → OUTP OFF，或維持最後電壓）
-  7b. 突波／雜訊（noise.py：過衝、欠衝、漣波 Vpp，PC 算）→ 突波雜訊.csv／.png、summary.csv 欄位
-  7c. 上電後自動 NVMe rescan（選用，nvmecheck.py 背景執行）→ 判定寫入 summary.csv、info.json、nvme_check.log
-  8. summary.csv 加一列（序號、時間、上電 / 下電、輔有沒有觸發、時序判定、順序、每條 rail 延遲與 slew rate、突波／雜訊、NVMe 判定、每個 P 值）
+  7a. 各 rail Rise／Fall time、Δt（對 VIN）＋ 跨次數平均 → rail_時序整理.csv（railstat.py；12-02 使用者要的整理表）
+  7b. 上電後自動 NVMe rescan（選用，nvmecheck.py 背景執行）→ 判定寫入 summary.csv、info.json、nvme_check.log
+  8. summary.csv 加一列（序號、時間、上電 / 下電、觸發方式、輔有沒有觸發、ARB、NVMe 認碟判定）
 資料夾：<存到>\\<前綴>_<日期時間>_連續\\0001_210012\\0001_畫面_上下.png …、summary.csv 在 _連續 資料夾。
 """
 from __future__ import annotations
@@ -36,13 +37,9 @@ import numpy as np
 from . import composite as CP
 from . import nvmecheck as NV
 from . import nvmehost as NH
-from . import pmeas as PM
-from . import noise as NZ
 from . import sequencing as SQ
 from .lecroy import parse_wavedesc
 from .link import Disconnected
-from .speccmp import SPEC_CSV
-from .rails import SLAVE_DEF, sort_rails
 
 POLL_S = 0.015
 FORCE_WAIT_S = 3.0
@@ -145,7 +142,6 @@ class Capture:
         self.gaps = []
         self._gap_note = ""
         self._sum_cols = None
-        self._nz_last = []
         self._arb_txt, self._arb_info = "", None
         self._pending = []
         self._nv = None                        # nvmecheck.AutoRescan（上電後自動 rescan 認盤，選用）
@@ -153,6 +149,8 @@ class Capture:
         self._hold_output = False              # 掉盤停止：N6705 只停 ARB、不關輸出
         self._trig_how = "主觸發"
         self._tid_rows = []
+        from .railstat import RailStats
+        self.rail_stats = RailStats(ref=cfg.get("ref", "VIN"))   # 各 rail Rise／Fall／Δt 跨次數平均
 
     # ---------------------------------------------------------------- 控制
     def start(self):
@@ -525,60 +523,29 @@ class Capture:
                     p = os.path.join(folder, f"{pre}{role}_{m}.npz")
                     np.savez_compressed(p, **d)
                     files.append(p)
-        # ---- P 量測（示波器值 ＋ PC 值；列表：輔機在前，每台 P 編號不變）
-        pm_rows = []
-        for m, ln in ((ss.model, ss), (ms.model, ms)):
-            slots = c.get("pm", {}).get(m) or []
-            if not slots or (m == ss.model and not s_ok):
-                continue
-            im = PM.inst_max(m)
-            inst = ln.call(lambda d, slots=slots, im=im: PM.read(d.q, slots, im))
-            wv = {ch: waves[(mm, ch)] for (mm, ch) in waves if mm == m}
-            for r in PM.measure(slots, wv, inst):
-                pm_rows.append(dict(r, model=m))
-        if fmt.get("pm", True) and pm_rows:
-            p = os.path.join(folder, f"{pre}pmeas.csv")
-            with open(p, "w", newline="", encoding="utf-8-sig") as f:
-                w = csv.writer(f)
-                w.writerow(["示波器", "P", "量測", "在哪算", "示波器值", "PC 值", "單位", "差異 %", "比對"])
-                for r in pm_rows:
-                    w.writerow([r["model"], r["p"], r["label"], "示波器" if r["where"] == "scope" else "PC",
-                                "" if r["scope"] is None else f"{r['scope']:.6g}", "" if r["pc"] is None else f"{r['pc']:.6g}",
-                                r["unit"], "" if r["pct"] is None else f"{r['pct']:.2f}", r["ok"]])
-            files.append(p)
-        # ---- 上電時序
-        sq_rows = SQ.analyze(waves, c.get("rails"), ref=c.get("ref", "VIN"), basis=c.get("basis", "hi"),
-                             slave_skew_s=float(c.get("skew_s") or 0.0), direction=c.get("direction", "auto"))
-        verdict = SQ.overall(sq_rows)
-        dtx = SQ.DIR_TXT.get(SQ.direction_of(sq_rows), "上電")
-        if c.get("seq_on", True) or self._arb_on():
-            files.append(SQ.save_csv(sq_rows, os.path.join(folder, f"{pre}{dtx}時序.csv"), c.get("ref", "VIN"), c.get("basis", "hi")))
-            files.append(SQ.save_png(sq_rows, waves, os.path.join(folder, f"{pre}{dtx}時序.png"), ref=c.get("ref", "VIN"),
-                                     title=f"#{seq}  {t_trig:%Y-%m-%d %H:%M:%S}  {dtx}時序 ＋ slew rate（參考 {c.get('ref', 'VIN')}）"
-                                           + (f"  → {verdict}" if verdict else "")))
-        # ---- 突波／雜訊（PC 算；每條電源 rail 的過衝、欠衝、漣波 Vpp）
-        nz_cfg = c.get("noise") or {}
-        nz_rows = []
-        if nz_cfg.get("on"):
+        # ---- 上／下電方向（決定要不要自動認碟）＋ 各 rail Rise／Fall／Δt 整理表（12-02 簡化：不再存 P 量測、時序圖、突波雜訊、規格判比）
+        sq_rows = []
+        try:
+            sq_rows = SQ.analyze(waves, None, ref=c.get("ref", "VIN"), direction="auto")
+            dirn = SQ.direction_of(sq_rows)
+        except Exception as e:  # noqa: BLE001
+            dirn = ""
+            self.log(f"⚠ 第 {seq} 次 rail 時序計算失敗：{type(e).__name__}: {e}")
+        dtx = SQ.DIR_TXT.get(dirn, "")
+        if sq_rows:
+            self.rail_stats.add(sq_rows, seq)
             try:
-                nz_rows = NZ.analyze(waves, c.get("rails"), nz_cfg)
-                files.append(NZ.save_csv(nz_rows, os.path.join(folder, f"{pre}突波雜訊.csv")))
-                if nz_cfg.get("save", True) and fmt.get("png", True):
-                    files.append(NZ.save_png(nz_rows, waves, os.path.join(folder, f"{pre}突波雜訊.png"),
-                                             title=f"#{seq}  {t_trig:%Y-%m-%d %H:%M:%S}  突波／雜訊（淡藍 = 穩態窗口、虛線 = Vss、"
-                                                   f"▲ 過衝、▼ 欠衝、★ 最差）"))
-            except Exception as e:  # noqa: BLE001
-                self.log(f"⚠ 第 {seq} 次突波／雜訊量測失敗：{type(e).__name__}: {e}")
-                nz_rows = []
-        self._nz_last = nz_rows
+                self.rail_stats.save_csv(os.path.join(self.run_dir, "rail_時序整理.csv"))
+            except OSError as e:
+                self.log(f"⚠ rail_時序整理.csv 寫入失敗：{e}")
         # ---- 上電後自動 NVMe rescan（選用；背景執行，等結果再寫 summary）
-        if not self._arb_on() and SQ.direction_of(sq_rows) == "up":
+        if not self._arb_on() and dirn == "up":
             self._nvme_kick(seq, "上電擷取後", max(self._nv.n["settle_s"] - (_dt.datetime.now() - t_trig).total_seconds(), 0.0)
                             if self._nv else 0.0)
         nvme_res = self._nvme_collect(seq, prog)
         info = {"seq": seq, "time": t_trig.isoformat(timespec="milliseconds"), "slave_triggered": s_ok,
                 "idn": idn, "trig": c.get("trig_text", ""), "gap_before": self._gap_note,
-                "channels": {m: c["chans"][m] for m in c["chans"]}, "sequencing_verdict": verdict}
+                "channels": {m: c["chans"][m] for m in c["chans"]}, "direction": dtx}
         if arb_info:
             info["arb"] = arb_info
         if nvme_res is not None:
@@ -588,66 +555,37 @@ class Capture:
         with open(p, "w", encoding="utf-8") as f:
             json.dump(info, f, ensure_ascii=False, indent=1)
         files.append(p)
-        self._summary(seq, t_trig, s_ok, folder, sq_rows, verdict, pm_rows, len(files), waves)
+        self._summary(seq, t_trig, s_ok, folder, dtx, len(files))
         self._tid_row(seq, self._trig_how, folder)
         self._gap_note = ""
         if forced and c.get("autoscale_on_miss", True):
             self._autoscale(seq)
         self.log(f"✓ 第 {seq}{'' if n_tot <= 0 else f'/{n_tot}'} 次 {t_trig:%H:%M:%S}：存 {len(files)} 個檔 → {folder}"
-                 + ("" if s_ok else "（輔未觸發）") + ("（未觸發 → 強制擷取）" if forced else "") + f"；{dtx}"
-                 + (f"時序 {verdict}" if verdict else ""))
+                 + ("" if s_ok else "（輔未觸發）") + ("（未觸發 → 強制擷取）" if forced else "") + (f"；{dtx}" if dtx else ""))
         return {"forced": forced, "seq": seq, "N": n_tot, "time": t_trig.strftime("%H:%M:%S"), "folder": folder, "files": files,
-                "stack": out, "pngs": {ss.model: sp, ms.model: mp}, "waves": waves, "seq_rows": sq_rows,
-                "verdict": verdict, "pm_rows": pm_rows, "noise_rows": nz_rows, "slave_ok": s_ok, "direction": SQ.direction_of(sq_rows),
+                "stack": out, "pngs": {ss.model: sp, ms.model: mp}, "waves": waves, "slave_ok": s_ok, "direction": dirn,
+                "rail_rows": self.rail_stats.rows(),
                 "nvme": getattr(self, "_nvme_last", None)}
 
-    def _summary(self, seq, t_trig, s_ok, folder, sq_rows, verdict, pm_rows, nfiles, waves=None):
+    BASE_COLS = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "檔案數", "資料夾", "備註"]
+    ARB_COLS = ["ARB 通道", "ARB 範本", "ARB 掃描值", "ARB 參數"]
+
+    def _head(self):
+        return self.BASE_COLS + (self.ARB_COLS if self._arb_on() else []) + self._nvme_col_names()
+
+    def _summary(self, seq, t_trig, s_ok, folder, dtx, nfiles):
         path = os.path.join(self.run_dir, "summary.csv")
-        srt = sort_rails(sq_rows)
-        # 與 ⑦ 同一套：延遲（對參考 = Δt）、10↔90 % 時間、slew rate
-        rail_cols = [f"{x['role']}{x['name']} 延遲 ms" for x in srt if x["kind"] != "current"] + \
-                    [f"{x['role']}{x['name']} 10-90% ms" for x in srt] + \
-                    [f"{x['role']}{x['name']} slew {'A' if x['kind'] == 'current' else 'V'}/ms" for x in srt]
-        pm_cols = [f"{r['model']} {r['label']}" for r in pm_rows]
-        nz_cols = (list(NZ.NOISE_CSV) + NZ.summary_col_names(getattr(self, "_nz_last", None))) \
-            if (self.cfg.get("noise") or {}).get("on") else []
         if self._sum_cols is None:
-            nvme_cols = self._nvme_col_names()
-            self._sum_cols = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
-                list(SPEC_CSV) + \
-                (["ARB 通道", "ARB 範本", "ARB 掃描值", "ARB 參數"] if self._arb_on() else []) + nvme_cols + rail_cols + nz_cols + pm_cols
+            self._sum_cols = self._head()
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 csv.writer(f).writerow(self._sum_cols)
             self._flush_pending()
         d = {"序號": seq, "觸發時間": t_trig.strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], "輔觸發": "Y" if s_ok else "N",
-             "方向": SQ.DIR_TXT.get(SQ.direction_of(sq_rows), ""), "觸發方式": self._trig_how, "時序判定": verdict, "順序": SQ.sequence_text(sq_rows),
-             "檔案數": nfiles, "資料夾": os.path.basename(folder), "備註": self._gap_note}
-        for x in sq_rows:
-            d[f"{x['role']}{x['name']} 延遲 ms"] = "" if x.get("delay") is None else f"{x['delay'] * 1e3:.4f}"
-            d[f"{x['role']}{x['name']} 10-90% ms"] = "" if x.get("rise") is None else f"{x['rise'] * 1e3:.4f}"
-            d[f"{x['role']}{x['name']} slew {'A' if x['kind'] == 'current' else 'V'}/ms"] = \
-                "" if x.get("slew") is None else f"{x['slew']:.5g}"
+             "方向": dtx, "觸發方式": self._trig_how, "檔案數": nfiles, "資料夾": os.path.basename(folder), "備註": self._gap_note}
         d.update(self._arb_cols())
         d.update(self._nvme_cols())
-        d.update(self._spec_cols(waves, sq_rows, pm_rows))
-        if (self.cfg.get("noise") or {}).get("on"):
-            d.update(NZ.summary_cols(getattr(self, "_nz_last", None)))
-        for r in pm_rows:
-            v = r["scope"] if r["scope"] is not None else r["pc"]
-            d[f"{r['model']} {r['label']}"] = "" if v is None else f"{v:.6g}"
         with open(path, "a", newline="", encoding="utf-8") as f:
             csv.writer(f).writerow([d.get(k, "") for k in self._sum_cols])
-
-    def _spec_cols(self, waves, sq_rows, pm_rows):
-        """⑨ 設計規格判比 → summary.csv 四欄（規格／電源設計表／規格總判定／規格明細）。"""
-        fn = self.cfg.get("spec_compare")
-        if not callable(fn):
-            return {k: "" for k in SPEC_CSV}
-        try:
-            return fn(waves, sq_rows, pm_rows, noise_rows=getattr(self, "_nz_last", None) if waves is not None else None) \
-                or {k: "" for k in SPEC_CSV}
-        except Exception as e:  # noqa: BLE001
-            return {"規格總判定": "N/A", "規格明細": f"判比失敗：{type(e).__name__}: {e}"}
 
     def _arb_cols(self):
         if not self._arb_on() or not getattr(self, "_arb_info", None):
@@ -679,9 +617,8 @@ class Capture:
     def _summary_miss(self, seq, msg):
         """ARB 跑完主沒觸發：summary 一列（沒有檔案）。欄位還沒定（第一次就沒觸發）→ 先暫存，等第一個有資料的一列一起寫"""
         d = {"序號": seq, "觸發時間": _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S.%f")[:-3], "方向": "未觸發",
-             "觸發方式": "未觸發（沒存波形）", "輔觸發": "N", "時序判定": "", "檔案數": 0, "備註": (msg + "；" + self._gap_note).strip("；")}
+             "觸發方式": "未觸發（沒存波形）", "輔觸發": "N", "檔案數": 0, "備註": (msg + "；" + self._gap_note).strip("；")}
         d.update(self._arb_cols())
-        d.update(self._spec_cols(None, [], []))
         if self._arb_on():
             self._nvme_collect(seq)
             d.update(self._nvme_cols())
@@ -697,10 +634,7 @@ class Capture:
         if self._sum_cols is None:
             if not final:
                 return
-            nvme_cols = self._nvme_col_names()
-            nz_cols = list(NZ.NOISE_CSV) if (self.cfg.get("noise") or {}).get("on") else []
-            self._sum_cols = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "時序判定", "順序", "檔案數", "資料夾", "備註"] + \
-                list(SPEC_CSV) + ["ARB 通道", "ARB 範本", "ARB 掃描值", "ARB 參數"] + nvme_cols + nz_cols
+            self._sum_cols = self._head()
             with open(path, "w", newline="", encoding="utf-8-sig") as f:
                 csv.writer(f).writerow(self._sum_cols)
         with open(path, "a", newline="", encoding="utf-8") as f:

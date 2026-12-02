@@ -8,7 +8,6 @@ import numpy as np
 
 from scope_wave_saver import rails as R
 from scope_wave_saver import sequencing as SQ
-from scope_wave_saver import speccmp as SC
 
 
 WANT = ["VIN", "VBUS", "IBUS", "BUSPG", "CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn"]
@@ -66,21 +65,6 @@ class SignalOrderTest(unittest.TestCase):
         self.assertEqual(SQ.sequence_text(rows), "VIN → BUSPG → CORE → VBUS → DDRVPP → RSTn")
         table = SQ.table(rows)
         self.assertEqual([r[4] for r in table], WANT)  # rail column
-
-    def test_spec_compare_ibus_with_slave(self):
-        SC.set_form("U2")
-        SC.set_profile("U2_12V_PowerIC_DesignSpec")
-        meas = {n: R.VNOM[n] for n in WANT if n != "IBUS"}
-        meas["IBUS"] = 0.1
-        # CORE 設計範圍約 0.853–0.884，標稱 0.84 會 FAIL；給一個在範圍內的值
-        meas["CORE"] = 0.86
-        result = SC.compare_measurements(meas)
-        chs = [r["ch"] for r in result["rows"] if r.get("kind") == "design"]
-        # 公開輸入 VIN 列在設計列之後，不算 design；IBUS 在 VBUS 之後、BUSPG 之前
-        self.assertEqual(chs[:4], ["VIN", "VBUS", "IBUS", "BUSPG"])
-        self.assertEqual(chs[4], "CORE")
-        self.assertLess(chs.index("IBUS"), chs.index("BUSPG"))
-        self.assertEqual(chs[-1], "RSTn")
 
 
 if __name__ == "__main__":

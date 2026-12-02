@@ -24,7 +24,8 @@ def layout_path(override=""):
 
 
 # v1：左欄 fold 卡片含 ⑨ 選擇列＋表。v2：DUT 規格選擇列改放 ① 上方固定列；「spec」只剩判比表。
-LAYOUT_VERSION = 2
+# v3（2026-12-02 簡化版）：只剩 ARB／觸發＋擷取／自動認碟三張卡、右欄實圖＋結果 → 舊的順序、收合、分隔條全部重設。
+LAYOUT_VERSION = 3
 
 
 class LayoutStore:
@@ -58,7 +59,8 @@ class LayoutStore:
             v = 1
         if v >= LAYOUT_VERSION:
             return
-        # v1 → v2：DUT 規格（U.2／M.2＋機種）移到 ① 上方固定列；left.order 的 spec 仍是判比表卡片
+        if v < 3:                      # 12-02 簡化版：卡片全換了 → 舊版面設定不沿用
+            self.data.update({"collapsed": {}, "order": {}, "sash": {}, "weights": {}})
         self.data["version"] = LAYOUT_VERSION
         if self.enabled:
             self.save()

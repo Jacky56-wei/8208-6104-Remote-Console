@@ -9,7 +9,7 @@
   5. D:\\0.Project\\Github_project\\Autotest_tool（原開發機路徑）
   6. exe 所在資料夾同層（PyInstaller 打包後）
 
-找到後會寫回 os.environ["U2_TOOL_DIR"] 並加入 sys.path，speccmp 等模組就能直接用。
+找到後會寫回 os.environ["U2_TOOL_DIR"] 並加入 sys.path，arbtpl、gui 等模組就能直接 import u2core。
 """
 import os
 import sys

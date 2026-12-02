@@ -45,7 +45,10 @@ def _smooth(y, n=5):
     if len(y) < n * 2:
         return y
     k = np.ones(n) / n
-    return np.convolve(y, k, mode="same")
+    # 12-02：頭尾用端點值補齊再平滑（原本 mode="same" 補 0 → 一開始就在高電位的 rail 頭幾點被拉低，
+    #   誤判成在第一個取樣點「穿越」高門檻 → Δt ≈ 0、Rise 空白）
+    yp = np.pad(np.asarray(y, float), (n // 2, n - 1 - n // 2), mode="edge")
+    return np.convolve(yp, k, mode="valid")
 
 
 def first_cross(t, y, thr, rising=True):
