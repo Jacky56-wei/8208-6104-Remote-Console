@@ -178,7 +178,24 @@ def download(dev, cfg, label=""):
         dev.w("*CLS")
     except Exception:  # noqa: BLE001
         pass
-    cmds = _AM().download(dev, cfg, trig="BUS", check=True)
+    try:
+        cmds = _AM().download(dev, cfg, trig="BUS", check=True)
+    except Exception as e:  # noqa: BLE001
+        if "回報錯誤" not in str(e):
+            raise
+        # 12-02 實機：只知道整批有錯（-222 Data out of range）→ 一條一條重送、每條後讀 SYST:ERR?，找出是哪個指令
+        from u2core.robust import syst_err
+        detail = []
+        try:
+            dev.w("*CLS")
+            for c in _AM().scpi(cfg, "BUS"):
+                dev.w(c)
+                errs = syst_err(dev)
+                if errs:
+                    detail.append(f"{c} → {'；'.join(errs)}")
+        except Exception as e2:  # noqa: BLE001
+            detail.append(f"逐條檢查中斷：{e2}")
+        raise RuntimeError(f"{e}｜逐條檢查：" + ("；".join(detail) if detail else "逐條送都沒有錯誤（可能是時序／緩衝問題）")) from e
     dev.sim_load(cfg, label)
     return cmds
 

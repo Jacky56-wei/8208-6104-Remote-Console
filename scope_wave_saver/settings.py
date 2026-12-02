@@ -58,6 +58,7 @@ def slope_q(q, ch):
         return "?"
 
 
+REF_VBS = "app.Acquisition.Horizontal.ReferenceClock"   # WR Automation Manual：EXT / INT
 EXT_SRC, EXT_LEVEL, EXT_SLOPE = "EX10", 0.5, "POS"      # SLAVE 觸發固定值（不給使用者設）
 
 
@@ -81,6 +82,14 @@ def apply_sync(w, q, role):
                 bad.append(f"SLAVE 觸發來源讀回不是 {EXT_SRC}")
         except Exception:  # noqa: BLE001
             pass
+    # 12-02 實機：6104 跳「Reference clock unlock」— All in Test tool 雙示波器同步會把參考時脈設成 External（10 MHz），
+    # 本工具不接 10 MHz（只用 Aux Out → EXT 觸發）→ 兩台都設回 Internal
+    try:
+        w(f"VBS '{REF_VBS} = \"INT\"'")
+        if "EXT" in _vbs(q(f"VBS? 'return={REF_VBS}'")).upper():
+            bad.append("參考時脈還是 External（Timebase → Clock Source 選 Internal）")
+    except Exception:  # noqa: BLE001
+        pass
     return bad
 
 
