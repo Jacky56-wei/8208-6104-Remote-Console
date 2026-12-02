@@ -85,6 +85,23 @@ class RailStatTest(unittest.TestCase):
         nom = next(x["nom"] for x in ups[0] if x["name"] == "CORE")
         self.assertAlmostEqual(core, float(nom), delta=0.15 * float(nom))
 
+    def test_steady_only(self):
+        """12-02「要穩定值才抓」：還在爬升／慢慢變化／振盪／沒上電到位 → 不抓（None）；穩定 → 抓穩定段平均"""
+        t = np.linspace(0, 1e-2, 5000)
+        self.assertIsNone(SQ.steady_mean(t, np.minimum(t / 1e-2, 1.0) * 12, True, 10.8)[0])          # 一路爬到最後
+        self.assertIsNone(SQ.steady_mean(t, 12 * (1 - np.exp(-t / 4e-3)), True, 10.8)[0])              # 還在慢慢爬
+        osc = np.where(t > 2e-3, 12.0, 0) + 0.5 * np.sin(t * 2 * np.pi * 2000) * (t > 2e-3)
+        self.assertIsNone(SQ.steady_mean(t, osc, True, 10.8)[0])                                      # 振盪
+        self.assertIsNone(SQ.steady_mean(t, np.where(t > 2e-3, 5.0, 0), True, 10.8)[0])              # 沒到高門檻
+        ok = np.where(t > 2e-3, 12.0, 0) + np.random.default_rng(0).normal(0, 0.05, len(t))
+        v, dur = SQ.steady_mean(t, ok, True, 10.8)
+        self.assertAlmostEqual(v, 12.0, delta=0.01)
+        self.assertGreater(dur, 7e-3)                                                                  # 穩定段 ≈ 8 ms
+        dn = ok[::-1]                                                                                  # 下電：取前段
+        self.assertAlmostEqual(SQ.steady_mean(t, dn, False, 10.8)[0], 12.0, delta=0.01)
+        for d in ("up", "down"):                                                                       # 示範波形都穩定
+            self.assertTrue(all(x["v_on"] is not None for x in _rows(d, 5)), d)
+
     def test_starts_high_is_blank_not_zero(self):
         """一開始就在高電位（上電發生在畫面外）→ Rise、Δt 空白，不是 0（12-02 修 _smooth 頭尾補 0 的誤判）"""
         w = {}
