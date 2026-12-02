@@ -43,9 +43,10 @@ class SimpleGuiTest(unittest.TestCase):
 
     def test_cards_and_buttons_shown(self):
         a = self.app
-        for w in (a.btn_arb, a.btn_go, a.btn_stop, a.cv_arb.get_tk_widget(), a.shot_area, a.saved_txt, a.pb, a.tv_rail):
+        for w in (a.btn_arb, a.btn_go, a.btn_stop, a.cv_arb.get_tk_widget(), a.shot_area, a.pb, a.tv_rail):
             self.assertTrue(self._shown(w), w)
-        self.assertEqual(sorted(k for k in a.folds if k != "conn"), ["arb", "nvme_cfg", "railt", "saved", "shots", "trig"])
+        self.assertEqual(sorted(k for k in a.folds if k != "conn"), ["arb", "nvme_cfg", "railt", "shots", "trig"])
+        self.assertFalse(a.saved_txt.winfo_ismapped())       # 12-02：擷取結果不在 UI 顯示
         for k in ("SV3", "SV5", "SV10", "SV11", "SV12", "CUSTOM"):
             self.assertTrue(self._shown(a.arb_tpl_btns[k]), k)
         # 拿掉的東西不在了
@@ -55,7 +56,18 @@ class SimpleGuiTest(unittest.TestCase):
     def test_ch3_no_voltage_and_manual_ps(self):
         """12-02：CH3 不帶電壓（標籤 CH3）；電源手動預設 0 V，⏻ 輸出 ON → N6705 VOLT／OUTP ON、讀回"""
         a = self.app
-        self.assertEqual(a.arb_ch_btns[3].cget("text"), "CH3")
+        self.assertTrue(a.arb_ch_btns[3].cget("text").startswith("CH3"))
+        # 12-02：輸出通道按鈕帶模組型號（示範：SimN6705 SYST:CHAN:MOD?）
+        import time
+        t = time.time()
+        while "N6762A" not in a.arb_ch_btns[3].cget("text") and time.time() - t < 10:
+            self._spin(0.2)
+        self.assertEqual(a.arb_ch_btns[3].cget("text"), "CH3\nN6762A")
+        self.assertEqual(a.arb_ch_btns[1].cget("text"), "CH1\nN6762A")
+        self.assertEqual(a._ch_name(3), "CH3 N6762A")
+        self.assertTrue(self._shown(a.arb_ch_btns[3]))
+        a._set_mods((1, 3), {1: "N6762A", 3: "N6762A"})
+        self.assertEqual(a.arb_ch_btns[2].cget("text"), "CH2\n無模組")
         self.assertEqual(a.v["arb_lb"].get(), "CH3")
         self.assertEqual(a.v["ps_volt"].get(), "0")
         a.v["ps_volt"].set("3.3")
@@ -104,12 +116,87 @@ class SimpleGuiTest(unittest.TestCase):
         self.assertTrue(self._shown(a.tv_nvme))
         self.assertTrue(self._shown(a.host_chip))
         self.assertEqual(len(a.tv_nvme.get_children()), 1)   # 示範模式立刻 rescan → 1 顆
+        # 12-02：認碟後碟機資訊放在 ④ 右邊空白處（型號／序號／韌體／Link…真的有顯示）
+        self.assertTrue(self._shown(a.nvme_info))
+        txt, stack = [], [a.nvme_info]
+        while stack:
+            w = stack.pop()
+            stack += w.winfo_children()
+            if w.winfo_class() == "Label":
+                txt.append(w.cget("text"))
+        self.assertIn("型號", txt)
+        self.assertIn("DEMO SSD 3840GB", txt)
+        self.assertTrue(any("Gen5 x4" in t for t in txt), txt)
+        a.update_idletasks()
+        self.assertGreater(a.nvme_info.winfo_rootx(), a.cb_nvme_auto.winfo_rootx() + 300)   # 在設定列右邊
+        # 12-02：作業系統資訊也要 show
+        import time
+        t = time.time()
+        while not getattr(a, "_host_os", None) and time.time() - t < 10:
+            self._spin(0.2)
+        self._spin(0.3)
+        allt = []
+        stack = [a.nvme_info]
+        while stack:
+            w = stack.pop()
+            stack += w.winfo_children()
+            if isinstance(w, __import__("tkinter").Label) and w.winfo_ismapped():
+                allt.append(w.cget("text"))
+        self.assertIn("作業系統", allt)
+        self.assertIn("Windows 11 Pro 24H2", allt)
+        self.assertIn("DEMO SSD 3840GB", allt)
         a.v["nvme_on"].set(False)
         a._nvme_toggle()
         self._spin(0.3)
         self.assertFalse(a.nvme_box.winfo_ismapped())
         self.assertIsNone(a.nvme_tab)
         self.assertTrue(self._shown(a.host_chip))          # 測試主機燈一直在（OS 自動連線，跟 ④ 勾不勾無關）
+
+    def test_case_arb_export_edit_import(self):
+        """12-02：每個 test case 的 ARB 可匯出／編輯／匯入；表格標「✎ 已編輯」、按鈕與對話框真的有顯示"""
+        import glob
+        a = self.app
+        a._pick_tpl("SV11")
+        self._spin(0.6)
+        for w in (a.btn_case_exp, a.btn_case_imp, a.tv_case):
+            self.assertTrue(self._shown(w), w)
+        d = os.path.join(self.tmp, "arbcsv")
+        os.makedirs(d)
+        files = a._case_export(folder=d)
+        n = len(a.tv_case.get_children())
+        self.assertEqual(len(files), n)
+        self.assertEqual(sorted(os.path.basename(f) for f in glob.glob(os.path.join(d, "*.csv")))[0], "TestID11_Case01.csv")
+        # 改 Case 02 的 CSV：電壓全部 ×0.5 → 匯入只動 Case 02
+        from u2core import arbmodule as AM
+        T = a._T
+        _t, p = a._arb_params()
+        c2 = T.build("SV11", p, ch=3, idx=1)
+        tt, vv = T.preview(c2)
+        c2.shape = "UDEF"
+        c2.steps = [[round(v * 0.5, 3), 0.001] for v in vv[::max(1, len(vv) // 50)]]
+        f2 = os.path.join(d, "TestID11_Case02.csv")
+        AM.export_csv(c2, f2)
+        self.assertEqual(a._case_import([f2]), 1)
+        vals = a.tv_case.item("1", "values")
+        self.assertEqual(vals[5], "✎ 已編輯")
+        self.assertEqual(a.tv_case.item("0", "values")[5], "Test ID 定義")
+        _t, p = a._arb_params()
+        self.assertIn("1", p["override"])
+        self.assertIn("1", a._arb_cfg()["chans"][0]["p"]["override"])
+        # 雙擊編輯對話框
+        w = a._case_edit(0)
+        self._spin(0.6)
+        self.assertTrue(self._shown(w._panel))
+        w._apply()
+        self._spin(0.3)
+        self.assertEqual(a.tv_case.item("0", "values")[5], "✎ 已編輯")
+        # autosave → 重開還在
+        a.autosave()
+        import json
+        with open(self.st, encoding="utf-8") as fh:
+            self.assertEqual(sorted(json.load(fh)["case_ovr"]["SV11"]), ["0", "1"])
+        a._case_ovr_clear()
+        self.assertEqual(a.tv_case.item("1", "values")[5], "Test ID 定義")
 
     def test_rail_table_after_capture(self):
         """各 rail Rise／Fall／Δt 整理表：擷取後有 12 條 rail、表頭短到不用橫捲"""

@@ -20,6 +20,8 @@ Test ID（2026-11-29 使用者：「這個 UI tool 定義給 3/5/10/11/12 用即
 """
 from __future__ import annotations
 
+import re
+
 TEMPLATES = [("NONE", "不使用"), ("RAMP", "Ramp（上升 / 下降）"), ("BROWNOUT", "Brownout margin（掉電壓）"),
              ("ONOFFON", "Instant ON-OFF-ON"),
              ("SV3", "Test ID 3 · Voltage ramp"), ("SV5", "Test ID 5 · Reset IC"), ("SV10", "Test ID 10 · Voltage margin"),
@@ -205,25 +207,43 @@ def n_sweep(tpl, p):
     return 1
 
 
+def case_override(p, idx):
+    """2026-12-02 使用者：「每個 test case ARB 可匯出編輯跟匯入」→ p["override"] = {"<idx>": ArbConfig.to_dict()}"""
+    d = (p or {}).get("override") or {}
+    return d.get(str(idx)) or d.get(idx)
+
+
 def case_rows(tpl, p):
-    """② case 表：[(idx, Case 編號, 條件, Point, 長度 s)]；不是 Test ID／自訂 → 依掃描欄位一個值一列"""
+    """② case 表：[(idx, Case 編號, 條件, Point, 長度 s, 已匯入／編輯)]；不是 Test ID／自訂 → 依掃描欄位一個值一列"""
     AM = _AM()
     out = []
     if tpl in TESTIDS:
         for i, c in enumerate(tid_cases(tpl, p)):
             try:
-                d = float(AM.duration(c["make"](1)) or 0.0)
+                d = float(AM.duration(build(tpl, p, ch=1, idx=i)) or 0.0)
             except Exception:  # noqa: BLE001
                 d = None
-            out.append((i, c["case"], c["label"], c.get("point", ""), d))
+            out.append((i, c["case"], c["label"], c.get("point", ""), d, bool(case_override(p, i))))
         return out
     for i in range(n_sweep(tpl, p)):
         try:
             d = float(AM.duration(build(tpl, p, ch=1, idx=i)) or 0.0)
         except Exception:  # noqa: BLE001
             d = None
-        out.append((i, i + 1, sweep_label(tpl, p, i) or TPL_NAME.get(tpl, tpl), "", d))
+        out.append((i, i + 1, sweep_label(tpl, p, i) or TPL_NAME.get(tpl, tpl), "", d, False))
     return out
+
+
+def case_csv_name(tpl, case_no):
+    """匯出檔名：TestID11_Case03.csv（匯入時用檔名的 Case 編號對回去）"""
+    tid = TPL_NAME.get(tpl, tpl).split("·")[0].replace("Test ID", "TestID").replace(" ", "")
+    return f"{tid}_Case{int(case_no):02d}.csv"
+
+
+def case_no_from_name(path):
+    import os as _os
+    m = re.search(r"case[ _-]*0*(\d+)", _os.path.basename(str(path)), re.I)
+    return int(m.group(1)) if m else None
 
 
 def sweep_label(tpl, p, idx):
@@ -250,7 +270,11 @@ def build(tpl, p, ch=1, idx=None, name=""):
         cs = tid_cases(tpl, p)
         if not cs:
             raise ValueError(f"{TPL_NAME[tpl]}：沒有任何 case")
-        c = cs[(idx or 0) % len(cs)]["make"](ch)
+        i = (idx or 0) % len(cs)
+        o = case_override(p, i)
+        if o:                                          # 這個 case 的 ARB 已匯入／編輯過（N6705 CSV 或設定頁）
+            return custom_cfg({"cfg": o}, ch=ch, name=name or f"{TPL_NAME[tpl]} Case {cs[i]['case']}")
+        c = cs[i]["make"](ch)
         c.name = name or c.name
         return c
     if tpl == "RAMP":
@@ -313,6 +337,8 @@ def describe(tpl, p, idx=None):
         c = cs[(idx or 0) % len(cs)] if cs else {}
         d.update({"test_id": int(tpl[2:]), "case": c.get("case"), "case_label": c.get("label", ""),
                   "point": c.get("point", "")})
+        if idx is not None and cs and case_override(p, (idx or 0) % len(cs)):
+            d["edited"] = "ARB 已匯入／編輯（不是 Test ID 預設）"
     return d
 
 

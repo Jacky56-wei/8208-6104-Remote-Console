@@ -8,7 +8,7 @@
   ③ 觸發＋擷取：主觸發通道／準位／斜率、時基、次數、存檔位置
   ④ 自動認碟：測試主機 agent（Windows w2agent／Linux u2agent，u2core.pclink 開程式自動連線）NVMe rescan
      （手動 ↻、上電／ARB 後自動 rescan 判定）
-  右欄：兩台實機畫面（SCREEN_DUMP 上下接合）、擷取結果、NVMe 認碟表
+  右欄：兩台實機畫面（SCREEN_DUMP 上下接合）、Rail 時序整理、NVMe 認碟表（擷取結果卡 12-02 拿掉）
 拿掉：DUT 規格／設計表判比、通道＋bus name 表、P1–P24、上電時序、突波雜訊、合一張、讀回／寫入儀器設定。
 
     U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui            ← 接實機（預設）
@@ -155,6 +155,9 @@ class WaveSaverUI(tk.Tk):
         self.v["ps_volt"].set("0")                    # 電源手動每次開程式都從 0 V 開始（不沿用上次）
         if isinstance(d.get("arb_custom"), dict):
             self._custom_set(d["arb_custom"])
+        if isinstance(d.get("case_ovr"), dict):
+            self._case_ovr = {k: dict(v) for k, v in d["case_ovr"].items() if isinstance(v, dict) and v}
+            self._case_n.update({k: d.get("case_n", {}).get(k) for k in self._case_ovr})
         try:
             self._style_ch_btns()
             self._pick_tpl(self.v["arb_tpl"].get() or "SV3", keep_slope=True)
@@ -177,6 +180,8 @@ class WaveSaverUI(tk.Tk):
             d["arb_custom"] = self._custom_get().to_dict()
         except Exception:  # noqa: BLE001
             pass
+        d["case_ovr"] = {k: v for k, v in getattr(self, "_case_ovr", {}).items() if v}
+        d["case_n"] = {k: self._case_n.get(k) for k in d["case_ovr"]}
         try:
             os.makedirs(os.path.dirname(p), exist_ok=True)
             with open(p, "w", encoding="utf-8") as f:
@@ -501,19 +506,34 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(cb_bar, textvariable=self.v_case_sum, style="U.Muted.TLabel").pack(side="left", padx=(8, 0))
         ttk.Button(cb_bar, text="全不選", style="U.Small.TButton", command=lambda: self._case_all(False)).pack(side="right")
         ttk.Button(cb_bar, text="全選", style="U.Small.TButton", command=lambda: self._case_all(True)).pack(side="right", padx=4)
-        cols = ("run", "case", "cond", "point", "dur")
+        # 2026-12-02 使用者：「每個 test case arb 可匯出編輯跟匯入」
+        bi = ttk.Button(cb_bar, text="還原全部", style="U.Small.TButton", command=self._case_ovr_clear)
+        bi.pack(side="right", padx=(4, 12))
+        self.Tip(bi, "所有 case 的 ARB 改回 Test ID 定義（清掉匯入／編輯）")
+        self.btn_case_imp = ttk.Button(cb_bar, text="⇧ 匯入 CSV…", style="U.Small.TButton", command=self._case_import)
+        self.btn_case_imp.pack(side="right", padx=4)
+        self.Tip(self.btn_case_imp, "選一個或多個 N6705 ARB CSV：檔名有 Case 編號（例 TestID11_Case03.csv）就套到那個 case；"
+                                    "沒有編號時只選一個檔 → 套到目前點選的那一列")
+        self.btn_case_exp = ttk.Button(cb_bar, text="⇩ 匯出 CSV…", style="U.Small.TButton", command=self._case_export)
+        self.btn_case_exp.pack(side="right", padx=4)
+        self.Tip(self.btn_case_exp, "每個 case 的 ARB 各存一個 N6705 CSV（TestID11_Case01.csv…），可用 Excel／記事本改點表後再匯入；"
+                                    "雙擊一列 → 直接在對話框編輯那個 case")
+        cols = ("run", "case", "cond", "point", "dur", "src")
         tbox, tv = TF.scrolled(self.arb_tid, columns=cols, show="headings", height=6, selectmode="browse")
         for c, h, w, anc in (("run", "跑", 40, "center"), ("case", "Case", 50, "center"), ("cond", "條件", 260, "w"),
-                             ("point", "Point", 220, "w"), ("dur", "ARB 長度 ms", 90, "e")):
+                             ("point", "Point", 220, "w"), ("dur", "ARB 長度 ms", 90, "e"), ("src", "ARB", 110, "center")):
             tv.heading(c, text=h)
             tv.column(c, width=w, minwidth=36, anchor=anc, stretch=c in ("cond", "point"))
         tv.tag_configure("off", foreground="#8C959F")
+        tv.tag_configure("edit", background="#FFF8C5")
         tbox.pack(fill="x", pady=(2, 0))
         tv.bind("<Button-1>", self._case_click, add="+")
         tv.bind("<<TreeviewSelect>>", lambda _e: self._arb_changed())
+        tv.bind("<Double-1>", self._case_dbl, add="+")
         self.tv_case = tv
         self._case_off = {}                               # tpl → 不跑的 case idx
         self._case_n = {}
+        self._case_ovr = {}                               # tpl → {str(idx): ArbConfig.to_dict()}（匯入／編輯過的 case）
         self.fig_arb = Figure(figsize=(8.2, 1.7), dpi=96, facecolor="#FFFFFF")
         self.cv_arb = FigureCanvasTkAgg(self.fig_arb, self.arb_tid)
         self.cv_arb.get_tk_widget().pack(fill="x", pady=(4, 0))
@@ -559,6 +579,26 @@ class WaveSaverUI(tk.Tk):
         b.pack(side="left", padx=3, pady=2)
         self.arb_ch_btns[ch] = b
         return b
+
+    def _ch_name(self, ch):
+        """「CH3 N6762A」（有讀到模組型號才加）"""
+        m = getattr(self, "_mods", {}).get(int(ch))
+        return f"CH{ch} {m}" if m else f"CH{ch}"
+
+    def _set_mods(self, chans, mods):
+        """N6705 連上後：輸出通道按鈕加模組型號（2026-12-02 使用者：「CH1/CH2/CH3/CH4 那個輸出，模組名也要有」）；
+        沒插模組的通道標「無模組」"""
+        self._mods = {int(c): str(m) for c, m in (mods or {}).items()}
+        have = {int(c) for c in (chans or ())}
+        for ch, b in getattr(self, "arb_ch_btns", {}).items():
+            m = self._mods.get(ch) or ("無模組" if have and ch not in have else "")
+            b.configure(text=f"CH{ch}\n{m}" if m else f"CH{ch}", height=2 if m else 1)
+            tip = f"N6705 CH{ch}：{m}" + ("（SYST:CHAN:MOD?）" if m != "無模組" else "（沒插模組，不能輸出）") if m else f"N6705 CH{ch}"
+            if getattr(b, "_tip", None) is not None:
+                b._tip.text = tip
+            elif getattr(self, "Tip", None) is not None:
+                b._tip = self.Tip(b, tip)
+        self._style_ch_btns()
 
     def _arb_sel_ch(self):
         try:
@@ -698,20 +738,25 @@ class WaveSaverUI(tk.Tk):
         except Exception:  # noqa: BLE001
             rows = []
         if self._case_n.get(tpl) != len(rows):
+            if self._case_n.get(tpl) is not None:
+                self._case_ovr.pop(tpl, None)             # case 數量變了（換 Test ID 參數）→ 舊的匯入對不上，清掉
             self._case_n[tpl] = len(rows)
             self._case_off[tpl] = set()
         off = self._case_off.setdefault(tpl, set())
         sel = tv.selection()
         keep = sel[0] if sel else None
         tv.delete(*tv.get_children())
-        for idx, no, cond, pt, dur in rows:
+        for idx, no, cond, pt, dur, ed in rows:
+            tags = (("off",) if idx in off else ()) + (("edit",) if ed else ())
             tv.insert("", "end", iid=str(idx), values=("☐" if idx in off else "☑", no, cond, pt,
-                                                         "" if dur is None else f"{dur * 1e3:.1f}"),
-                      tags=("off",) if idx in off else ())
+                                                         "" if dur is None else f"{dur * 1e3:.1f}",
+                                                         "✎ 已編輯" if ed else "Test ID 定義"), tags=tags)
         if keep is not None and tv.exists(keep):
             tv.selection_set(keep)
         n = len(rows)
-        self.v_case_sum.set(f"共 {n} 個，勾 {n - len(off & set(range(n)))} 個要跑　（點「跑」欄切換；點一列看預覽）" if n else "")
+        ne = sum(1 for r in rows if r[5])
+        self.v_case_sum.set(f"共 {n} 個，勾 {n - len(off & set(range(n)))} 個要跑" + (f"，{ne} 個 ARB 已編輯" if ne else "") +
+                            "　（點「跑」欄切換；點一列看預覽；雙擊編輯 ARB）" if n else "")
 
     def _case_click(self, e):
         tv = self.tv_case
@@ -748,7 +793,149 @@ class WaveSaverUI(tk.Tk):
         tpl = self.v["arb_tpl"].get()
         if tpl == "CUSTOM":
             return tpl, {"cfg": self._custom_get().to_dict()}
-        return tpl, {k: self.v[f"arb_{tpl}_{k}"].get() for k, *_r in self._T.FIELDS.get(tpl, [])}
+        p = {k: self.v[f"arb_{tpl}_{k}"].get() for k, *_r in self._T.FIELDS.get(tpl, [])}
+        o = getattr(self, "_case_ovr", {}).get(tpl)
+        if o and tpl in self._T.TESTIDS:
+            p["override"] = dict(o)
+        return tpl, p
+
+    # ---- 每個 case 的 ARB：匯出／編輯／匯入（2026-12-02 使用者：「每個 test case arb 可匯出編輯跟匯入」）
+    def _case_list(self):
+        tpl, p = self._arb_params()
+        return tpl, p, self._T.case_rows(tpl, p)
+
+    def _case_export(self, folder=None):
+        from tkinter import filedialog, messagebox
+        from u2core import arbmodule as AM
+        T = self._T
+        tpl, p, rows = self._case_list()
+        if not rows:
+            return []
+        d = folder or filedialog.askdirectory(parent=self, title="匯出每個 case 的 ARB CSV 到…")
+        if not d:
+            return []
+        ch, out = self._arb_sel_ch(), []
+        for idx, no, cond, pt, _dur, ed in rows:
+            path = os.path.join(d, T.case_csv_name(tpl, no))
+            note = os.path.splitext(T.case_csv_name(tpl, no))[0] + (" (edited)" if ed else "")   # N6705 CSV 只吃 ASCII
+            AM.export_csv(T.build(tpl, p, ch=ch, idx=idx), path, note=note)
+            out.append(path)
+        self.log(f"⇩ 匯出 {len(out)} 個 case 的 ARB CSV → {d}")
+        if folder is None:
+            messagebox.showinfo("匯出 ARB", f"已匯出 {len(out)} 個檔案到\n{d}\n\n改好後按「⇧ 匯入 CSV…」選回來（檔名的 Case 編號對回去）",
+                                parent=self)
+        return out
+
+    def _case_import(self, paths=None):
+        from tkinter import filedialog, messagebox
+        from u2core import arbmodule as AM
+        T = self._T
+        tpl, p, rows = self._case_list()
+        if tpl not in T.TESTIDS or not rows:
+            return 0
+        ask = paths is None
+        if ask:
+            paths = filedialog.askopenfilenames(parent=self, title="匯入 case ARB CSV（可多選）",
+                                                filetypes=[("N6705 ARB CSV", "*.csv"), ("全部", "*.*")])
+        paths = list(paths or [])
+        if not paths:
+            return 0
+        by_no = {int(r[1]): r[0] for r in rows}
+        sel = self.tv_case.selection()
+        ch, ok, bad = self._arb_sel_ch(), 0, []
+        ovr = self._case_ovr.setdefault(tpl, {})
+        for path in paths:
+            no = T.case_no_from_name(path)
+            idx = by_no.get(no) if no is not None else (int(sel[0]) if sel and len(paths) == 1 else None)
+            if idx is None:
+                bad.append(f"{os.path.basename(path)}：檔名沒有對得上的 Case 編號（先點一列再只選一個檔）")
+                continue
+            try:
+                c, _iw = AM.import_csv(path, base=T.build(tpl, p, ch=ch, idx=idx))
+                c.channel = ch
+                err, _w = AM.validate(c)
+                if err:
+                    raise ValueError("；".join(err[:3]))
+            except Exception as e:  # noqa: BLE001
+                bad.append(f"{os.path.basename(path)}：{e}")
+                continue
+            ovr[str(idx)] = c.to_dict()
+            ok += 1
+        self.log(f"⇧ 匯入 {ok} 個 case ARB" + (f"，{len(bad)} 個失敗" if bad else ""))
+        for b in bad:
+            self.log(f"⚠ {b}")
+        self._case_fill()
+        self._arb_changed()
+        self.autosave()
+        if ask and bad:
+            messagebox.showwarning("匯入 ARB", f"成功 {ok} 個，失敗 {len(bad)} 個：\n" + "\n".join(bad[:8]), parent=self)
+        return ok
+
+    def _case_ovr_clear(self, idx=None):
+        tpl = self.v["arb_tpl"].get()
+        if idx is None:
+            self._case_ovr.pop(tpl, None)
+        else:
+            self._case_ovr.get(tpl, {}).pop(str(idx), None)
+        self._case_fill()
+        self._arb_changed()
+        self.autosave()
+
+    def _case_dbl(self, e):
+        iid = self.tv_case.identify_row(e.y)
+        if iid and self.tv_case.identify_column(e.x) != "#1":
+            self._case_edit(int(iid))
+            return "break"
+
+    def _case_edit(self, idx):
+        """雙擊一列 → 對話框（ArbPanel，同自訂 ARB）編輯這個 case 的 ARB；套用 → 存成這個 case 的覆寫"""
+        from u2core import arbmodule as AM
+        T = self._T
+        tpl, p, rows = self._case_list()
+        row = next((r for r in rows if r[0] == idx), None)
+        if row is None or tpl not in T.TESTIDS:
+            return None
+        ch = self._arb_sel_ch()
+        cfg = T.build(tpl, p, ch=ch, idx=idx)
+        cfg.continuous = False
+        w = tk.Toplevel(self)
+        w.title(f"編輯 ARB — {T.TPL_NAME.get(tpl, tpl)} Case {row[1]}（CH{ch}）")
+        w.transient(self)
+        bar = ttk.Frame(w, padding=(10, 8))
+        bar.pack(side="bottom", fill="x")                 # side=bottom 先 pack，才不會被面板擠掉
+        ttk.Label(w, text=f"Case {row[1]}：{row[2]}" + (f"｜{row[3]}" if row[3] else ""), style="Trig.TLabel",
+                  padding=(10, 8, 10, 0)).pack(side="top", anchor="w")
+        pan = AM.ArbPanel(w, cfg=cfg, on_change=None, on_apply=None, preview_height=2.2,
+                          title=f"Case {row[1]} ARB")
+        pan.pack(side="top", fill="both", expand=True, padx=10)
+
+        def apply():
+            try:
+                c = pan.get()
+                c.channel = ch
+                err, _w = AM.validate(c)
+                if err:
+                    raise ValueError("；".join(err[:3]))
+            except Exception as ex:  # noqa: BLE001
+                from tkinter import messagebox
+                messagebox.showerror("ARB 參數", str(ex), parent=w)
+                return
+            self._case_ovr.setdefault(tpl, {})[str(idx)] = c.to_dict()
+            self.log(f"✎ Case {row[1]} ARB 已編輯")
+            w.destroy()
+            self._case_fill()
+            self._arb_changed()
+            self.autosave()
+
+        def reset():
+            w.destroy()
+            self._case_ovr_clear(idx)
+        ttk.Button(bar, text="取消", command=w.destroy).pack(side="right")
+        ttk.Button(bar, text="還原 Test ID 定義", command=reset).pack(side="right", padx=6)
+        ttk.Button(bar, text="✔ 套用到這個 case", style="Start.TButton", command=apply).pack(side="right")
+        w._apply, w._reset, w._panel = apply, reset, pan
+        self._case_win = w
+        return w
 
     def _arb_cfg(self):
         """UI → Capture cfg["arb"]：只套用選中的那一個通道（每個 case 都驗證；有錯 → ValueError）"""
@@ -1036,7 +1223,11 @@ class WaveSaverUI(tk.Tk):
         ttk.Checkbutton(row, text="啟用自動認碟（測試主機 NVMe rescan）", variable=self._bv("nvme_on", False),
                         command=self._nvme_toggle).pack(side="left")
         self.nvme_box = ttk.Frame(f)
-        r = ttk.Frame(self.nvme_box)
+        # 2026-12-02 使用者：「認碟後，碟機資訊 show 在空白地方」→ 設定列靠左，右邊空白放碟機資訊
+        nl = ttk.Frame(self.nvme_box)
+        nl.pack(side="left", fill="y", anchor="n")
+        self._nvme_info_build(self.nvme_box)
+        r = ttk.Frame(nl)
         r.pack(fill="x", pady=(4, 0))
         ttk.Label(r, text="測試主機").pack(side="left")
         self.v_host_line = tk.StringVar(self, value="連線中…")
@@ -1049,7 +1240,7 @@ class WaveSaverUI(tk.Tk):
         b2.pack(side="left", padx=(6, 0))
         self.Tip(b2, "測試主機還沒有 Token 時配對一次（Win11：免密碼配對或系統管理員帳密；Linux：SSH 帳密讀 Token）。"
                      "配對結果存在 All in Test 共用設定，兩邊程式共用")
-        r1 = ttk.Frame(self.nvme_box)
+        r1 = ttk.Frame(nl)
         r1.pack(fill="x", pady=(6, 0))
         self.cb_nvme_auto = ttk.Checkbutton(r1, text="ARB／上電擷取後自動 rescan 判定", variable=self._bv("nvme_auto", True),
                                             command=self._nvme_auto_changed)
@@ -1059,7 +1250,7 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(r1, text=lab).pack(side="left")
             ttk.Entry(r1, textvariable=self._sv(key, d), width=w).pack(side="left", padx=2)
             ttk.Label(r1, text=unit).pack(side="left")
-        rg = ttk.Frame(self.nvme_box)
+        rg = ttk.Frame(nl)
         rg.pack(fill="x", pady=(4, 0))
         cg = ttk.Checkbutton(rg, text="認到 NVMe 才跑下一個 case", variable=self._bv("nvme_gate", True))
         cg.pack(side="left")
@@ -1068,7 +1259,7 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(rg, text="　最多等").pack(side="left")
         ttk.Entry(rg, textvariable=self._sv("nvme_gate_s", "120"), width=5).pack(side="left", padx=2)
         ttk.Label(rg, text="s，認不到 → 停止").pack(side="left")
-        r2 = ttk.Frame(self.nvme_box)
+        r2 = ttk.Frame(nl)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
         cb = ttk.Combobox(r2, textvariable=self._sv("nvme_expect", ""), width=10,
@@ -1080,8 +1271,98 @@ class WaveSaverUI(tk.Tk):
         c2.pack(side="left", padx=(14, 0))
         self.Tip(c2, "rescan 前先 remove 舊裝置（較抓得到掉盤）；系統碟／使用中的 NVMe 不會移除（w2agent 會擋）")
         self.v_nvme_hint = tk.StringVar(self, value="")
-        ttk.Label(self.nvme_box, textvariable=self.v_nvme_hint, style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
+        ttk.Label(nl, textvariable=self.v_nvme_hint, style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
         # 預設關閉：不 pack nvme_box（收合不留空白）
+
+    def _nvme_info_build(self, parent):
+        """④ 右邊：碟機資訊（型號／序號／韌體／容量／Link／BDF／裝置；判定上色）。認碟前顯示提示。"""
+        box = tk.Frame(parent, bg="#FFFFFF", highlightthickness=1, highlightbackground="#D0D7DE")
+        box.pack(side="left", fill="both", expand=True, padx=(16, 0), pady=(4, 0))
+        hd = tk.Frame(box, bg="#FFFFFF")
+        hd.pack(fill="x", padx=8, pady=(4, 0))
+        tk.Label(hd, text="碟機資訊", font=(self.fam, 10, "bold"), fg="#0077B3", bg="#FFFFFF").pack(side="left")
+        self.v_nvme_info_t = tk.StringVar(self, value="")
+        tk.Label(hd, textvariable=self.v_nvme_info_t, font=(self.fam, 9), fg="#57606A", bg="#FFFFFF").pack(side="right")
+        self.nvme_info = tk.Frame(box, bg="#FFFFFF")
+        self.nvme_info.pack(fill="both", expand=True, padx=8, pady=(2, 6))
+        self._nvme_info_show([], None, None)
+
+    def _nvme_info_show(self, rows, res, err):
+        from . import nvmehost as NH
+        f = getattr(self, "nvme_info", None)
+        if f is None:
+            return
+        for w in f.winfo_children():
+            w.destroy()
+        val = ("Consolas", 10)
+        self._nvme_last = (rows, res, err)
+        osr = NH.os_rows(getattr(self, "_host_os", None))
+        if osr:                                           # 作業系統（2026-12-02 使用者：「作業系統資訊也要 show」）
+            of = tk.Frame(f, bg="#F6F8FA")
+            of.grid(row=0, column=0, sticky="we", pady=(0, 4))
+            for j, (k, v) in enumerate(osr):             # 一列一項：值太長（CPU、版本）也不會被切掉
+                tk.Label(of, text=k, font=(self.fam, 9), fg="#57606A", bg="#F6F8FA", anchor="w").grid(
+                    row=j, column=0, sticky="w", padx=(4, 8))
+                tk.Label(of, text=v, font=val, fg="#24292f", bg="#F6F8FA", anchor="w").grid(
+                    row=j, column=1, sticky="w")
+            of.columnconfigure(1, weight=1)
+            f = tk.Frame(f, bg="#FFFFFF")
+            f.grid(row=1, column=0, sticky="we")
+        if err:
+            tk.Label(f, text=f"認碟失敗：{err}", font=(self.fam, 10), fg=FAIL_C[0], bg="#FFFFFF", anchor="w",
+                     justify="left", wraplength=520).grid(row=0, column=0, sticky="w")
+            self.v_nvme_info_t.set(_dt.datetime.now().strftime("%H:%M:%S"))
+            return
+        segs = NH.info_rows(rows, res)
+        if not segs:
+            msg = "尚未認碟（按「↻ 立刻 rescan」或跑 ARB 後自動 rescan）" if res is None else "沒找到 NVMe"
+            tk.Label(f, text=msg, font=(self.fam, 10), fg="#57606A" if res is None else FAIL_C[0], bg="#FFFFFF",
+                     anchor="w").grid(row=0, column=0, sticky="w")
+            self.v_nvme_info_t.set("" if res is None else _dt.datetime.now().strftime("%H:%M:%S"))
+            return
+        r = 0
+        for i, kv in enumerate(segs):
+            if len(segs) > 1:
+                tk.Label(f, text=f"#{i + 1}", font=(self.fam, 9, "bold"), fg="#0077B3", bg="#FFFFFF").grid(
+                    row=r, column=0, sticky="w", pady=(4 if i else 0, 0))
+                r += 1
+            for j, (k, v) in enumerate(kv):            # 一列一項（容量、Link 字比較長）
+                fg, bg = "#24292f", "#FFFFFF"
+                if k == "判定":
+                    ok = str(v).startswith("OK")
+                    fg, bg = (PASS_C if ok else FAIL_C)
+                tk.Label(f, text=k, font=(self.fam, 9), fg="#57606A", bg="#FFFFFF", anchor="w").grid(
+                    row=r + j, column=0, sticky="w", padx=(4, 8))
+                tk.Label(f, text=v, font=val, fg=fg, bg=bg, anchor="w").grid(row=r + j, column=1, sticky="w")
+            r += len(kv)
+        self.v_nvme_info_t.set(_dt.datetime.now().strftime("%H:%M:%S") + (f"　共 {len(segs)} 顆" if len(segs) > 1 else ""))
+
+    def _host_os_fetch(self, host=None):
+        """背景讀測試主機作業系統（連上時讀一次；換主機／重連再讀）→ q_ui ("hostos", d)"""
+        if getattr(self, "_host_os_busy", False):
+            return
+        self._host_os_busy = True
+        L, demo = self.pclink, self.demo
+
+        def job():
+            from . import nvmehost as NH
+            d = {}
+            try:
+                d = NH.host_os(host or (NH.SimHost() if demo else NH.agent_host(L)))
+            except Exception:  # noqa: BLE001
+                d = {}
+            self.q_ui.put(("hostos", d))
+        threading.Thread(target=job, daemon=True).start()
+
+    def _host_os_show(self, d):
+        self._host_os_busy = False
+        if not d:
+            return
+        self._host_os = d
+        self.log("測試主機 OS：" + "，".join(f"{k} {v}" for k, v in __import__(
+            "scope_wave_saver.nvmehost", fromlist=["x"]).os_rows(d)))
+        last = getattr(self, "_nvme_last", None)
+        self._nvme_info_show(*(last or ([], None, None)))
 
     def _host_up(self):
         if self.demo:
@@ -1152,11 +1433,12 @@ class WaveSaverUI(tk.Tk):
     def _nvme_fill(self, drives):
         """drives = list（手動 rescan）／{"error":..}／自動 rescan 結果 dict（有 "result" 與 "drives"）"""
         from . import nvmehost as NH
-        if self.nvme_tab is None:
-            return
         res = drives if isinstance(drives, dict) and "result" in drives else None
         rows = (res.get("drives") or []) if res else drives if isinstance(drives, list) else []
         err = drives.get("error") if isinstance(drives, dict) and not res else None
+        self._nvme_info_show(rows, res if res is not None else ({} if not err else None), err)
+        if self.nvme_tab is None:
+            return
         text, _tip, vd = NH.homepage_line(rows, err, res)
         tv = self.tv_nvme
         tv.delete(*tv.get_children())
@@ -1204,6 +1486,7 @@ class WaveSaverUI(tk.Tk):
             self.st_var["Host"].set("")
             self.rows["Host"].dot.set(PASS_C[0])
             self.v_host_line.set("模擬測試主機（示範）")
+            self.after(200, self._host_os_fetch)
             return
         try:
             from u2core import pclink
@@ -1247,6 +1530,10 @@ class WaveSaverUI(tk.Tk):
             self.v_host_line.set(txt + (f"　{where}" if st == "ok" and where else ""))
             if st != getattr(self, "_host_last", None):
                 self._host_last = st
+                if st == "ok":
+                    self._host_os_fetch()                  # 連上（含重連／換主機）→ 讀作業系統資訊
+                else:
+                    self._host_os = None
                 self.log(f"測試主機：{txt}" + (f"（{where}）" if where else ""))
                 self._nvme_auto_changed()
         except Exception:  # noqa: BLE001
@@ -1315,7 +1602,7 @@ class WaveSaverUI(tk.Tk):
             body.right_nb.pack_forget()
         except tk.TclError:
             pass
-        stack = SashStack(body.right, store=self.ui_store, group="right", defaults={"shots": 3.0, "railt": 1.6, "saved": 0.8, "nvme": 1.0})
+        stack = SashStack(body.right, store=self.ui_store, group="right", defaults={"shots": 3.0, "railt": 1.6, "nvme": 1.0})
         stack.pack(fill="both", expand=True, padx=(6, 0))
         self.right_stack = stack
         rf = self._right_card("shots", "兩台實機畫面（輔上／主下）", default_open=True, weight=3.4)
@@ -1341,9 +1628,8 @@ class WaveSaverUI(tk.Tk):
         self.stack_tk = None
         self.shot_area.bind("<Configure>", lambda _e: self.after_idle(self._fit_shots))
         self._rail_card(self._right_card("railt", "Rail 時序整理（Rise／Fall time、Δt，平均）", default_open=True, weight=1.6))
-        sf = self._right_card("saved", "擷取結果", default_open=True, weight=0.8)
-        self.saved_txt = tk.Text(sf, font=("Consolas", 9), height=6, relief="flat", wrap="none")
-        self.saved_txt.pack(fill="both", expand=True)
+        # 2026-12-02 使用者：「擷取結果 這個可以刪了，不用在 UI show」→ 不放卡片；文字照記（不 pack），報告／資料夾不變
+        self.saved_txt = tk.Text(self, font=("Consolas", 9), height=6, relief="flat", wrap="none")
         self._head_text()
         self.after(50, self._fit_shots)
 
@@ -1460,9 +1746,10 @@ class WaveSaverUI(tk.Tk):
         try:
             dev.w("*CLS")
             from . import n6705 as N
-            if not dev.sim:
-                ch = N.installed_channels(dev)
-                self._bg("N6705", "模組通道" + tag, True, "CH " + "、".join(str(c) for c in ch))
+            ch = N.installed_channels(dev)
+            mods = N.module_models(dev, ch)
+            self.q_ui.put(("mods", ch, mods))
+            self._bg("N6705", "模組通道" + tag, True, "、".join(f"CH{c} {mods.get(c, '')}".strip() for c in ch))
             from u2core import timesync
             msg = timesync.sync(dev.q, dev.w, dev.idn)
             self._bg("N6705", "對時（中控電腦時間）" + tag, "失敗" not in msg and "未當成成功" not in msg, msg)
@@ -1594,7 +1881,11 @@ class WaveSaverUI(tk.Tk):
                 elif k == "psu_out":
                     on = it[1]
                     self._psu_state = "run" if on else "idle"
-                    self.v_psu_bar.set("N6705 輸出：" + ("ON " + "、".join(f"CH{c}" for c in on) if on else "全部 OFF"))
+                    self.v_psu_bar.set("N6705 輸出：" + ("ON " + "、".join(self._ch_name(c) for c in on) if on else "全部 OFF"))
+                elif k == "hostos":
+                    self._host_os_show(it[1])
+                elif k == "mods":
+                    self._set_mods(it[1], it[2])
                 elif k == "ps":
                     self.v_ps_read.set(it[1])
                 elif k == "html":
