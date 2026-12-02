@@ -113,3 +113,33 @@ class AutoFind(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PsuChannels(unittest.TestCase):
+    """12-02 實機：N6705C 只有 CH1、CH3 有模組；OUTP? (@2) 不回應 → 每 11 s VISA 逾時、一直斷線重連"""
+
+    class Dev:
+        sim = False
+
+        def __init__(self, reply="(@1,3)"):
+            self.reply, self.asked = reply, []
+
+        def q(self, c):
+            self.asked.append(c)
+            if c == "SYST:CHAN:LIST?":
+                if self.reply is None:
+                    raise RuntimeError("no")
+                return self.reply
+            if c in ("OUTP? (@2)", "OUTP? (@4)"):
+                raise TimeoutError("VI_ERROR_TMO")
+            return "1" if c == "OUTP? (@3)" else "0"
+
+    def test_only_installed_channels_polled(self):
+        d = self.Dev()
+        self.assertEqual(n6705.output_states(d), {1: False, 3: True})
+        self.assertNotIn("OUTP? (@2)", d.asked)
+        n6705.output_states(d)
+        self.assertEqual(d.asked.count("SYST:CHAN:LIST?"), 1)       # 同一次連線只問一次
+
+    def test_list_unreadable_falls_back_to_all(self):
+        self.assertEqual(n6705.installed_channels(self.Dev(reply=None)), (1, 2, 3, 4))

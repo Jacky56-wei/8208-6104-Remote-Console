@@ -1705,6 +1705,10 @@ class WaveSaverUI(tk.Tk):
         tag = "" if first else "（重連後）"
         try:
             dev.w("*CLS")
+            from . import n6705 as N
+            if not dev.sim:
+                ch = N.installed_channels(dev)                     # 12-02：先記下有模組的通道（燈條只問這些）
+                self._bg("N6705", "模組通道" + tag, True, "CH " + "、".join(str(c) for c in ch))
             from u2core import timesync
             msg = timesync.sync(dev.q, dev.w, dev.idn)
             self._bg("N6705", "對時（中控電腦時間）" + tag, "失敗" not in msg and "未當成成功" not in msg, msg)
