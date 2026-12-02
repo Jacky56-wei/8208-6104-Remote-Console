@@ -1,10 +1,10 @@
-2026-12-02 18:04:35	#1	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
+2026-12-02 20:01:33	#1	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
 	裝置 /dev/nvme0n1　型號 DEMO SSD 3840GB　序號 SIM-NVME-0001　容量 3,840,755,982,336 bytes（3.84 TB）　韌體 1.00　PCIe BDF 0000:01:00.0　Link 32GT/s x4
-2026-12-02 18:04:39	#2	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
+2026-12-02 20:01:37	#2	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
 	裝置 /dev/nvme0n1　型號 DEMO SSD 3840GB　序號 SIM-NVME-0001　容量 3,840,755,982,336 bytes（3.84 TB）　韌體 1.00　PCIe BDF 0000:01:00.0　Link 32GT/s x4
-2026-12-02 18:04:47	#3	Test ID 11 再 ON 之後	掉盤	找到 0 顆	link —（基準 Gen5 x4）	SMART —	嘗試 3 次	rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）
-2026-12-02 18:04:48	#4	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
+2026-12-02 20:01:46	#3	Test ID 11 再 ON 之後	掉盤	找到 0 顆	link —（基準 Gen5 x4）	SMART —	嘗試 3 次	rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）
+2026-12-02 20:01:47	#4	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
 	裝置 /dev/nvme0n1　型號 DEMO SSD 3840GB　序號 SIM-NVME-0001　容量 3,840,755,982,336 bytes（3.84 TB）　韌體 1.00　PCIe BDF 0000:01:00.0　Link 32GT/s x4
-2026-12-02 18:04:53	#5	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
+2026-12-02 20:01:51	#5	Test ID 11 再 ON 之後	OK	找到 1 顆	link Gen5 x4（基準 Gen5 x4）	SMART 0x00	嘗試 1 次	
 	裝置 /dev/nvme0n1　型號 DEMO SSD 3840GB　序號 SIM-NVME-0001　容量 3,840,755,982,336 bytes（3.84 TB）　韌體 1.00　PCIe BDF 0000:01:00.0　Link 32GT/s x4
-2026-12-02 18:05:01	#6	Test ID 11 再 ON 之後	掉盤	找到 0 顆	link —（基準 Gen5 x4）	SMART —	嘗試 3 次	rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）
+2026-12-02 20:02:00	#6	Test ID 11 再 ON 之後	掉盤	找到 0 顆	link —（基準 Gen5 x4）	SMART —	嘗試 3 次	rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）

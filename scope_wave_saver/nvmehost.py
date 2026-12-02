@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
-"""Linux 主機 NVMe rescan ＋ 認碟（選用，預設關閉）。
+"""測試主機 NVMe rescan ＋ 認碟（選用，預設關閉）。
 
-啟用後：PCIe rescan（echo 1 > /sys/bus/pci/rescan）→ 列出每顆 NVMe：
-  裝置節點 /dev/nvmeXn1、型號、序號、容量、韌體、PCIe BDF、連結速度 / 寬度。
-資料來源：優先 `nvme list -o json`；沒有 nvme-cli → /sys/class/nvme/*/{model,serial,firmware_rev} ＋ lsblk；
-BDF / link 從 /sys/class/nvme/*/device 與 `lspci -vv`（或 /sys 的 current_link_*）。
-paramiko 只在「已啟用且要連實機」時才 import。示範模式不連 SSH，回傳模擬資料。
+2026-12-02 使用者：「這裡用 w2agent」「OS 自動連線」→ 不再自己 SSH；測試主機由 All in Test 共用的 u2core.pclink
+開程式自動連線（Windows w2agent／Linux u2agent），這裡只負責送指令（AgentNvme）：
+  · Windows（w2agent）：@rescan（pnputil /scan-devices）→ `nvme list -o json`（w2agent 的 nvme-cli 子集）＋ @nvme_link（BDF／link）
+    ＋ `nvme smart-log`；rescan 前先 remove → @remove_rescan nvmeK（系統碟／使用中 w2agent 會擋）
+  · Linux（u2agent）：echo 1 > /sys/bus/pci/rescan → `nvme list -o json`；沒有 nvme-cli → /sys/class/nvme ＋ lsblk；
+    BDF／link 從 /sys 與 `lspci -vv`
+列出每顆：裝置節點 /dev/nvmeXn1、型號、序號、容量、韌體、PCIe BDF、連結速度／寬度。示範模式回傳模擬資料（SimHost）。
 """
 from __future__ import annotations
 
@@ -186,9 +188,6 @@ class SimHost:
         pass
 
     def run(self, cmd, timeout=30):
-        c = cmd or ""
-        if "uname -r" in c and "hostname" in c:
-            return 0, "demo-linux\n6.8.0-demo\nroot\n", ""
         return 0, "", ""
 
     def sim_drives(self):
@@ -208,39 +207,62 @@ class SimHost:
         return rows
 
 
-def connect(host, port=22, user="root", password="", key_filename="", timeout=8, sim=False, sim_scenario=None):
-    """連 Linux 主機。sim=True → 不 import paramiko。只在實機連線時才 import paramiko。"""
-    if sim:
-        return SimHost(sim_scenario or "ok")
+class AgentNvme:
+    """測試主機 agent（All in Test 共用的 u2core.pclink 連線：Windows w2agent／Linux u2agent）→ run()/close() 介面。
+    2026-12-02 使用者：「這裡用 w2agent」「OS 自動連線」→ 不再自己 SSH；連線由 pclink 背景自動連（ETH 優先、USB 序列、
+    Token 配對，跟 All in Test 同一份設定 shared.json）。"""
+
+    def __init__(self, link):
+        self.link = link
+        self.h = link.host()                       # 沒連上 → pclink 會先試連一次，失敗丟例外
+
+    @property
+    def is_windows(self):
+        try:
+            return bool(self.h.is_windows())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def close(self):                                # 共用連線，不關
+        pass
+
+    def run(self, cmd, timeout=30):
+        r = self.h.run(cmd, timeout=timeout)
+        out = str(getattr(r, "out", "") or "")
+        if out.startswith("AGENT:"):
+            raise NvmeError("測試主機 agent：" + out[6:].strip()[:200])
+        return getattr(r, "rc", None), out, ""
+
+
+def agent_host(link):
+    """pclink 連線 → AgentNvme；還沒連線 → NvmeError（中文原因）"""
+    if link is None:
+        raise NvmeError("測試主機沒有連線（w2agent／u2agent）")
     try:
-        import paramiko  # noqa: WPS433  延遲載入：未啟用 / 示範模式不會 import
-    except ImportError as e:
-        raise NvmeError("沒有 paramiko（pip install paramiko）— 無法 SSH 到 Linux 主機") from e
-    cli = paramiko.SSHClient()
-    cli.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    kw = dict(hostname=host, port=int(port or 22), username=user or "root", timeout=float(timeout),
-              allow_agent=False, look_for_keys=not bool(password))
-    if password:
-        kw["password"] = password
-    if key_filename:
-        kw["key_filename"] = key_filename
-    try:
-        cli.connect(**kw)
+        return AgentNvme(link)
+    except NvmeError:
+        raise
     except Exception as e:  # noqa: BLE001
-        raise NvmeError(f"SSH 連不上 {user}@{host}:{port}：{e}") from e
+        raise NvmeError(f"測試主機沒有連線（w2agent／u2agent）：{str(e).splitlines()[0][:160] if str(e) else type(e).__name__}") from e
 
-    class _Ssh:
-        def close(self):
-            try:
-                cli.close()
-            except Exception:  # noqa: BLE001
-                pass
 
-        def run(self, cmd, timeout=30):
-            _in, out, err = cli.exec_command(cmd, timeout=timeout)
-            return out.channel.recv_exit_status(), out.read().decode(errors="replace"), err.read().decode(errors="replace")
+def _win(host):
+    return bool(getattr(host, "is_windows", False))
 
-    return _Ssh()
+
+_WLINK_RE = re.compile(r"^(nvme\d+)\s*\((?:[^,]*),\s*([^)]*)\):\s*([^（(]+)")
+
+
+def parse_win_link(text):
+    """w2agent @nvme_link：「nvme0 (PhysicalDrive1, 0000:01:00.0): 16GT/s x4（最大 32GT/s x4）」→ {ctrl: (bdf, link)}"""
+    out = {}
+    for line in str(text or "").splitlines():
+        m = _WLINK_RE.match(line.strip())
+        if m:
+            bdf = m.group(2).strip()
+            link = m.group(3).strip()
+            out[m.group(1)] = ("" if bdf in ("-", "None", "") else bdf, "" if "未取得" in link else link)
+    return out
 
 
 _BDF_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F]$")
@@ -249,6 +271,17 @@ _BDF_RE = re.compile(r"^[0-9a-fA-F]{4}:[0-9a-fA-F]{2}:[0-9a-fA-F]{2}\.[0-9a-fA-F
 def rescan(host, wait_s=2.0, remove_bdfs=None):
     """PCIe rescan，然後稍等列舉。remove_bdfs：rescan 前先把這些 BDF 從 PCIe 樹移除
     （echo 1 > /sys/bus/pci/devices/<BDF>/remove），才抓得到「重新上電後沒回來」的碟。選用，預設不做。"""
+    if _win(host):                                 # Windows（w2agent）：@remove_rescan nvmeK／@rescan（pnputil /scan-devices）
+        rows = list_drives(host) if remove_bdfs else []
+        for d in rows:
+            m = re.match(r"/dev/(nvme\d+)", str(d.get("dev") or ""))
+            if m and d.get("bdf") and d["bdf"] in (remove_bdfs or []):
+                host.run(f"@remove_rescan {m.group(1)}", timeout=40)
+        rc, out, err = host.run("@rescan", timeout=40)
+        if rc not in (0, None):
+            raise NvmeError(f"PCIe rescan（w2agent @rescan）失敗 rc={rc}：{(err or out).strip()[:200]}")
+        time.sleep(max(float(wait_s or 0), 0.0))
+        return rc, (out or "").strip(), (err or "").strip()
     if not isinstance(host, SimHost):
         for bdf in remove_bdfs or []:
             if _BDF_RE.match(str(bdf or "")):
@@ -265,6 +298,20 @@ def list_drives(host):
     """→ list[dict]；示範主機回傳 SIM_DRIVES。"""
     if isinstance(host, SimHost):
         return host.sim_drives()
+    if _win(host):
+        _rc, out, _e = host.run("nvme list -o json", timeout=30)
+        rows = parse_nvme_list(out) if out.strip() else []
+        _rc, lout, _e = host.run("@nvme_link", timeout=30)
+        links = parse_win_link(lout)
+        for r in rows:
+            m = re.match(r"/dev/(nvme\d+)", str(r.get("dev") or ""))
+            if m and m.group(1) in links:
+                r["bdf"], r["link"] = links[m.group(1)]
+            if r.get("capacity_b") and not r.get("capacity"):
+                r["capacity"] = fmt_bytes(r["capacity_b"])
+            for k in ("model", "serial", "fw", "bdf", "link", "dev"):
+                r.setdefault(k, "")
+        return rows
     rows = []
     rc, out, err = host.run(LIST_JSON_CMD, timeout=20)
     if rc == 0 and out.strip():
@@ -336,7 +383,8 @@ def attach_smart(host, drives):
         ctrl = "/dev/" + m.group(1)
         if ctrl not in seen:
             try:
-                _rc, out, _e = host.run(SMART_CMD.format(dev=ctrl), timeout=15)
+                cmd = f"nvme smart-log {ctrl} -o json" if _win(host) else SMART_CMD.format(dev=ctrl)
+                _rc, out, _e = host.run(cmd, timeout=15)
                 seen[ctrl] = parse_smart_cw(out)
             except Exception:  # noqa: BLE001
                 seen[ctrl] = None
@@ -469,164 +517,5 @@ def rows_for_csv(drives):
             "NVMe Link": join("link"), "NVMe 數": len(drives)}
 
 
-PROBE_CMD = "hostname; uname -r; id -un"
-# 示範連線列上顯示的位址（未填主機時）
+# 示範：模擬測試主機的名稱
 DEMO_HOST = "10.0.0.50"
-
-
-def probe(host):
-    """SSH 探詢：主機名稱、核心（uname -r）、帳號。失敗 → NvmeError。"""
-    rc, out, err = host.run(PROBE_CMD, timeout=8)
-    if rc not in (0, None):
-        raise NvmeError(f"SSH 探詢失敗 rc={rc}：{(err or out).strip()[:200]}")
-    lines = [x.strip() for x in (out or "").splitlines() if x.strip()]
-    if len(lines) < 3:
-        raise NvmeError("SSH 探詢回覆不完整（需要 hostname、uname -r、id -un）")
-    return {"hostname": lines[0], "kernel": lines[1], "user": lines[2]}
-
-
-def is_ssh_error(e):
-    """這個例外代表 SSH 連線出問題（應標紅燈並重連）。"""
-    if isinstance(e, (NvmeError, TimeoutError, ConnectionError, OSError, EOFError)):
-        return True
-    name = type(e).__name__
-    if name in ("AuthenticationException", "SSHException", "NoValidConnectionsError",
-                "socket.timeout", "gaierror"):
-        return True
-    s = str(e).lower()
-    return any(k in s for k in ("ssh", "timed out", "connection reset", "no route",
-                                "name or service not known", "authentication"))
-
-
-class LinuxLink:
-    """背景 SSH 連線／探詢／失敗重連（同儀器 Link 的退避）。paramiko 只在實機 connect() 時才 import。"""
-
-    BACKOFF = (1, 2, 4, 8, 15, 30)
-    KEEPALIVE_S = 8.0
-
-    def __init__(self, cfg_fn, log=print, on_state=None, sim=False):
-        self.cfg_fn = cfg_fn                          # () → {host, port, user, password}
-        self.log = log or (lambda *_: None)
-        self.on_state = on_state or (lambda *_: None)  # (state, detail, info)
-        self.sim = sim
-        self.dev = None
-        self.info = {}
-        self.last_check = None
-        self.state = "idle"                            # idle / connecting / up / down
-        self.detail = ""
-        self.lock = __import__("threading").RLock()
-        self._quit = __import__("threading").Event()
-        self._th = None
-
-    @property
-    def up(self):
-        return self.state == "up"
-
-    def _set(self, state, detail="", info=None):
-        self.state, self.detail = state, detail
-        if info is not None:
-            self.info = info
-        try:
-            self.on_state(state, detail, dict(self.info), self.last_check)
-        except Exception:  # noqa: BLE001
-            pass
-
-    def start(self):
-        self._quit.clear()
-        self._spawn()
-
-    def _spawn(self):
-        import threading
-        if self._th is not None and self._th.is_alive():
-            return
-        self._th = threading.Thread(target=self._loop, name="link-Linux", daemon=True)
-        self._th.start()
-
-    def stop(self):
-        self._quit.set()
-        self._close_dev()
-        self.info, self.last_check = {}, None
-        self._set("idle", "已停止")
-
-    def _close_dev(self):
-        with self.lock:
-            h, self.dev = self.dev, None
-        if h is not None:
-            try:
-                h.close()
-            except Exception:  # noqa: BLE001
-                pass
-
-    def _cfg(self):
-        try:
-            return dict(self.cfg_fn() or {})
-        except Exception:  # noqa: BLE001
-            return {}
-
-    def _loop(self):
-        import time
-        k = 0
-        while not self._quit.is_set():
-            cfg = self._cfg()
-            host = str(cfg.get("host") or "").strip()
-            if not host and not self.sim:
-                self._close_dev()
-                self.info, self.last_check = {}, None
-                self._set("idle", "未填主機")
-                if self._quit.wait(1.0):
-                    return
-                continue
-            self._set("connecting", "連線中" if k == 0 else f"重連中（第 {k + 1} 次）")
-            try:
-                h = connect(host or DEMO_HOST,
-                            port=cfg.get("port") or 22,
-                            user=cfg.get("user") or "root",
-                            password=cfg.get("password") or "",
-                            sim=self.sim)
-                info = probe(h)
-                with self.lock:
-                    self.dev = h
-                self.last_check = time.time()
-                who = f"{info.get('hostname') or host}  {info.get('kernel') or ''}".strip()
-                self.log(f"[Linux] {'已連線' if k == 0 else '已重新連線'}：{who}")
-                self._set("up", "已連線", info)
-                k = 0
-                while not self._quit.is_set():
-                    if self._quit.wait(self.KEEPALIVE_S):
-                        return
-                    with self.lock:
-                        cur = self.dev
-                    if cur is None:
-                        break
-                    info = probe(cur)
-                    self.last_check = time.time()
-                    self._set("up", "已連線", info)
-            except Exception as e:  # noqa: BLE001
-                self._close_dev()
-                wait = self.BACKOFF[min(k, len(self.BACKOFF) - 1)]
-                self.log(f"[Linux] 連線失敗（第 {k + 1} 次）：{e} → {wait} s 後重試")
-                self._set("down", f"{e}")
-                k += 1
-                if self._quit.wait(wait):
-                    return
-
-    def call(self, fn, *a, **kw):
-        """在已連線的 SSH 上跑 fn(host, ...)；斷線 → NvmeError。"""
-        with self.lock:
-            h = self.dev
-            if not self.up or h is None:
-                raise NvmeError("Linux 尚未連線")
-            try:
-                return fn(h, *a, **kw)
-            except Exception as e:  # noqa: BLE001
-                if is_ssh_error(e):
-                    raise NvmeError(f"Linux SSH：{e}") from e
-                raise
-
-    def restart(self):
-        """設定改了：停掉再連。"""
-        was = not self._quit.is_set() or (self._th is not None and self._th.is_alive())
-        self.stop()
-        if was:
-            self._quit.clear()
-            self.start()

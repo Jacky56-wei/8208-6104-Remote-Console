@@ -1,6 +1,6 @@
 {
  "seq": 1,
- "time": "2026-12-02T18:04:37.387",
+ "time": "2026-12-02T20:01:35.266",
  "slave_triggered": true,
  "idn": {
   "6104B": "LECROY,HDO6104B,SIM0000,MAUI (模擬)",
@@ -78,7 +78,7 @@
     "case_label": "t 10 ms",
     "point": "Immediate after ON (1)",
     "ch": 3,
-    "label": "VIN 12V",
+    "label": "CH3",
     "shape": "UDEF",
     "duration_s": 4.012,
     "repeat": 1,
@@ -110,7 +110,7 @@
   "attempts": 1,
   "seq": 1,
   "phase": "Test ID 11 再 ON 之後",
-  "time": "2026-12-02 18:04:35",
+  "time": "2026-12-02 20:01:33",
   "drives": [
    {
     "dev": "/dev/nvme0n1",

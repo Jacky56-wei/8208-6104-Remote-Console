@@ -6,7 +6,8 @@
   ① 儀器連線（8208HD 主／6104B 輔／N6705；背景自動連線、對時、主輔同步、Auto scale）
   ② N6705 ARB 設定：Test ID 3／5／10／11／12，或「自訂 ARB」（u2core.arbmodule.ArbPanel，N6705 前面板全部形狀）
   ③ 觸發＋擷取：主觸發通道／準位／斜率、時基、次數、存檔位置
-  ④ 自動認碟：Linux SSH NVMe rescan（手動 ↻、上電／ARB 後自動 rescan 判定）
+  ④ 自動認碟：測試主機 agent（Windows w2agent／Linux u2agent，u2core.pclink 開程式自動連線）NVMe rescan
+     （手動 ↻、上電／ARB 後自動 rescan 判定）
   右欄：兩台實機畫面（SCREEN_DUMP 上下接合）、擷取結果、NVMe 認碟表
 拿掉：DUT 規格／設計表判比、通道＋bus name 表、P1–P24、上電時序、突波雜訊、合一張、讀回／寫入儀器設定。
 
@@ -49,14 +50,14 @@ def settings_path():
 # 自動儲存的欄位（密碼不存）
 SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
-             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_host", "nvme_port", "nvme_user", "nvme_wait",
+             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
-             "shot_every", "live", "ref")
+             "shot_every", "live", "ref", "ps_volt", "ps_curr")
 
 
 class WaveSaverUI(tk.Tk):
     TRIG_RUN_STATES = ("waiting", "arb")          # 觸發燈條流水的時機：已 arm 等觸發、N6705 ARB 跑中
-    STATE_TXT = {"nvme": "等 Linux rescan 認盤", "arb": "N6705 ARB 啟動", "arming": "arm 中（輔 → 主）",
+    STATE_TXT = {"nvme": "等測試主機 rescan 認盤", "arb": "N6705 ARB 啟動", "arming": "arm 中（輔 → 主）",
                  "waiting": "已 arm，等觸發", "reading": "讀取 / 存檔中", "paused": "⏸ 暫停"}
 
     def __init__(self, demo=True, layout="", settings=None):
@@ -74,7 +75,7 @@ class WaveSaverUI(tk.Tk):
         self.bus = None
         self.links = {}
         self.psu = None                           # N6705 Link（ARB）
-        self.linux_link = None
+        self.pclink = None                        # 測試主機（w2agent／u2agent）：All in Test 共用連線 u2core.pclink
         self._settings_file = settings_path() if settings is None else settings
         from .foldui import LayoutStore
         self.ui_store = LayoutStore(layout)
@@ -147,6 +148,9 @@ class WaveSaverUI(tk.Tk):
                     self.v[k].set(d[k])
                 except (tk.TclError, ValueError):
                     pass
+        if str(d.get("arb_lb", "")).strip().upper() in ("VIN 12V", "VIN"):   # 12-02 起 CH3 標籤不帶電壓
+            self.v["arb_lb"].set(f"CH{self._arb_sel_ch()}")
+        self.v["ps_volt"].set("0")                    # 電源手動每次開程式都從 0 V 開始（不沿用上次）
         if isinstance(d.get("arb_custom"), dict):
             self._custom_set(d["arb_custom"])
         try:
@@ -260,7 +264,7 @@ class WaveSaverUI(tk.Tk):
         self.left_stack = stack
         self._arb_card(self._left_card("arb", "N6705 ARB 設定（Test ID 或自訂）", 2))
         self._trigger(self._left_card("trig", "觸發＋擷取（主觸發、時基、次數、存檔）", 3))
-        self._nvme_card(self._left_card("nvme_cfg", "自動認碟（Linux NVMe rescan）", 4))
+        self._nvme_card(self._left_card("nvme_cfg", "自動認碟（測試主機 w2agent／u2agent NVMe rescan）", 4))
         self._monitor(body)
         self.after(200, self._restore_sashes)
         self.after(400, lambda: self.body.pw.bind("<ButtonRelease-1>", lambda _e: self._persist_sash(), add="+"))
@@ -312,7 +316,7 @@ class WaveSaverUI(tk.Tk):
 
     # ------------------------------------------------------------------ ① 儀器連線
     def _conn(self, body):
-        """① 單列狀態條：色點＋型號；位址收進 ⚙。Linux 只在 ④ 啟用自動認碟時出現。"""
+        """① 單列狀態條：色點＋型號；位址收進 ⚙。測試主機（w2agent／u2agent）開程式就自動連線。"""
         from u2core.ui import Dot
         from .n6705 import DEF_ADDR
         self.rows, self.st_var, self.idn_var, self.bg_warn = {}, {}, {}, {}
@@ -334,17 +338,17 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(chip, textvariable=self.st_var[m], style="U.Muted.TLabel").pack(side="left", padx=(4, 0))
             self.rows[m] = type("Chip", (), {"dot": dot, "model": m})()
             self.Tip(chip, lambda m=m, s=short: (self.idn_var[m].get() or self.st_var[m].get() or s))
-        self.linux_chip = ttk.Frame(strip)
-        self.v_linux_name = tk.StringVar(self, value="Linux")
-        self.st_var["Linux"] = tk.StringVar(self, value="")
-        self.idn_var["Linux"] = tk.StringVar(self, value="")
-        ldot = Dot(self.linux_chip, size=12)
-        ldot.pack(side="left", padx=(0, 4))
-        ttk.Label(self.linux_chip, textvariable=self.v_linux_name, font=(self.fam, 10, "bold")).pack(side="left")
-        ttk.Label(self.linux_chip, textvariable=self.st_var["Linux"], style="U.Muted.TLabel").pack(side="left", padx=(4, 0))
-        self.rows["Linux"] = type("Chip", (), {"dot": ldot, "model": "Linux"})()
-        self.Tip(self.linux_chip, self._linux_tip_text)
-        self._linux_info, self._linux_last_check, self._linux_state = {}, None, "idle"
+        # 測試主機（Windows w2agent／Linux u2agent）：開程式就背景自動連線（u2core.pclink，同 All in Test）
+        self.host_chip = ttk.Frame(strip)
+        self.host_chip.pack(side="left", padx=(0, 14))
+        self.v_host_name = tk.StringVar(self, value="測試主機")
+        self.st_var["Host"] = tk.StringVar(self, value="連線中…")
+        hdot = Dot(self.host_chip, size=12)
+        hdot.pack(side="left", padx=(0, 4))
+        ttk.Label(self.host_chip, textvariable=self.v_host_name, font=(self.fam, 10, "bold")).pack(side="left")
+        ttk.Label(self.host_chip, textvariable=self.st_var["Host"], style="U.Muted.TLabel").pack(side="left", padx=(4, 0))
+        self.rows["Host"] = type("Chip", (), {"dot": hdot, "model": "Host"})()
+        self.Tip(self.host_chip, self._host_tip_text)
         ttk.Button(strip, text="⚙ 位址…", style="U.Small.TButton", command=self._conn_dialog).pack(side="right")
         warn = ttk.Frame(body.conn)
         warn.pack(fill="x")
@@ -409,7 +413,8 @@ class WaveSaverUI(tk.Tk):
             pass
 
     # ------------------------------------------------------------------ ② N6705 ARB 設定
-    ARB_CH_LABEL = {1: "CH1", 2: "CH2", 3: "VIN 12V", 4: "CH4"}   # 預設標籤；CH3 = DUT VIN（同 Autotest_tool）
+    # 2026-12-02 使用者：「改 CH3 不帶電壓，用人工去設定 ARB 或調整 POWER SUPPLY VOLTAGE，DEFAULT 0V」→ 標籤只寫通道
+    ARB_CH_LABEL = {1: "CH1", 2: "CH2", 3: "CH3", 4: "CH4"}
     ARB_TPL_BTNS = (
         ("SV3", "Test ID 3", "Voltage ramp", "▲", "#1a7f37"),
         ("SV5", "Test ID 5", "Reset IC 階梯", "▤", "#8250df"),
@@ -437,7 +442,7 @@ class WaveSaverUI(tk.Tk):
         chrow.pack(fill="x", pady=(2, 0))
         ttk.Label(chrow, text="輸出通道", style="Trig.TLabel").pack(side="left", padx=(0, 8))
         self.arb_ch_btns = {}
-        for ch, sub in ((1, "CH1"), (3, "CH3　VIN 12V")):
+        for ch, sub in ((1, "CH1"), (3, "CH3")):
             self._arb_mk_ch_btn(chrow, ch, sub)
         self.arb_adv = ttk.Frame(chrow)
         for ch, sub in ((2, "CH2"), (4, "CH4")):
@@ -446,6 +451,26 @@ class WaveSaverUI(tk.Tk):
         self.btn_adv.pack(side="left", padx=(6, 0))
         ttk.Label(chrow, text="　標籤").pack(side="left", padx=(12, 0))
         ttk.Entry(chrow, textvariable=self.v["arb_lb"], width=12).pack(side="left", padx=4)
+        # -- 電源手動（DC）：人工設定 N6705 輸出電壓，預設 0 V；開程式不動輸出
+        pr = ttk.Frame(f)
+        pr.pack(fill="x", pady=(6, 0))
+        ttk.Label(pr, text="電源手動", style="Trig.TLabel").pack(side="left", padx=(0, 8))
+        ttk.Label(pr, text="電壓").pack(side="left")
+        ttk.Spinbox(pr, textvariable=self._sv("ps_volt", "0"), from_=0, to=60, increment=0.1, width=7,
+                    font=("Consolas", 10)).pack(side="left", padx=(4, 2))
+        ttk.Label(pr, text="V　限流").pack(side="left")
+        ttk.Spinbox(pr, textvariable=self._sv("ps_curr", "5"), from_=0, to=20, increment=0.1, width=6,
+                    font=("Consolas", 10)).pack(side="left", padx=(4, 2))
+        ttk.Label(pr, text="A").pack(side="left")
+        bset = ttk.Button(pr, text="⤒ 設定", style="U.Small.TButton", command=lambda: self.psu_dc(None))
+        bset.pack(side="left", padx=(10, 0))
+        self.Tip(bset, "停掉這個通道的 ARB（ABOR:TRAN）→ 設定電壓／限流，輸出狀態不變")
+        bon = ttk.Button(pr, text="⏻ 輸出 ON", style="U.Small.TButton", command=lambda: self.psu_dc(True))
+        bon.pack(side="left", padx=(6, 0))
+        self.Tip(bon, "設定電壓／限流後打開輸出（選中的輸出通道）")
+        ttk.Button(pr, text="輸出 OFF", style="U.Small.TButton", command=lambda: self.psu_dc(False)).pack(side="left", padx=(6, 0))
+        self.v_ps_read = tk.StringVar(self, value="")
+        ttk.Label(pr, textvariable=self.v_ps_read, font=("Consolas", 9), foreground="#0958d9").pack(side="left", padx=(10, 0))
         # -- 範本按鈕：5 個 Test ID ＋ 自訂
         bf = ttk.Frame(f)
         bf.pack(fill="x", pady=(8, 2))
@@ -555,8 +580,9 @@ class WaveSaverUI(tk.Tk):
         if self.arb_panel is not None:
             return
         from u2core import arbmodule as AM
-        cfg = AM.ArbConfig(channel=self._arb_sel_ch(), shape="TRAP", last_value=True, dc_value=12.0, name="自訂 ARB")
-        cfg.params["TRAP"] = {"v0": 12.0, "v1": 0.0, "t0": 0.002, "t1": 0.001, "t2": 0.01, "t3": 0.001, "t4": 0.002}
+        # 12-02 使用者：DEFAULT 0V → 自訂 ARB 預設全部 0 V，電壓由人工設定
+        cfg = AM.ArbConfig(channel=self._arb_sel_ch(), shape="TRAP", last_value=True, dc_value=0.0, name="自訂 ARB")
+        cfg.params["TRAP"] = {"v0": 0.0, "v1": 0.0, "t0": 0.002, "t1": 0.001, "t2": 0.01, "t3": 0.001, "t4": 0.002}
         if self._custom_pending is not None:
             try:
                 cfg = AM.ArbConfig.from_dict(self._custom_pending)
@@ -733,6 +759,38 @@ class WaveSaverUI(tk.Tk):
             self.v_arb_sum.set("")
         self.v_arb_msg.set(("✗ " + "；".join(msgs)) if msgs else "")
 
+    def psu_dc(self, output=None):
+        """電源手動：選中通道 ABOR:TRAN → VOLT／CURR（→ OUTP ON／OFF）→ 讀回 MEAS:VOLT?（背景執行緒）"""
+        from . import n6705 as N
+        ch = self._arb_sel_ch()
+        try:
+            volt = float(self.v["ps_volt"].get() or 0)
+            curr = float(self.v["ps_curr"].get() or 0)
+        except ValueError:
+            self.v_ps_read.set("✗ 電壓／限流不是數字")
+            return
+        if volt < 0 or curr < 0:
+            self.v_ps_read.set("✗ 電壓／限流不能是負的")
+            return
+        if self.cap is not None and self.cap.running:
+            self.v_ps_read.set("✗ 擷取中不能手動調電源（先 ■ 停止）")
+            return
+        if not (self.psu and self.psu.up):
+            self.v_ps_read.set("✗ N6705 還沒連線")
+            return
+        self.v_ps_read.set("設定中…")
+
+        def job():
+            try:
+                rb = self.psu.call(lambda d: N.set_dc(d, ch, volt, curr if curr > 0 else None, output))
+                msg = f"CH{ch} {volt:g} V" + ("" if output is None else "，輸出 ON" if output else "，輸出 OFF") + \
+                    (f"　讀回 {rb:.3f} V" if rb is not None else "")
+                self.log(f"N6705 電源手動：{msg}")
+                self.q_ui.put(("ps", msg))
+            except Exception as e:  # noqa: BLE001
+                self.q_ui.put(("ps", f"✗ {e}"))
+        threading.Thread(target=job, daemon=True).start()
+
     def psu_abort(self):
         """⛔ N6705 安全中止：停止擷取 → ABOR:TRAN → OUTP OFF（選中的通道）"""
         from . import n6705 as N
@@ -875,22 +933,28 @@ class WaveSaverUI(tk.Tk):
                 self._bg(m, "套用觸發", not bad, "；".join(bad) if bad else "時基 / 觸發 / 主輔同步")
             threading.Thread(target=job, daemon=True).start()
 
-    # ------------------------------------------------------------------ ④ 自動認碟（Linux NVMe rescan）
+    # ------------------------------------------------------------------ ④ 自動認碟（測試主機 agent NVMe rescan）
     def _nvme_card(self, f):
+        """2026-12-02 使用者：「這裡用 w2agent」「OS 自動連線」→ 不再填 SSH 主機／帳密：測試主機由 u2core.pclink
+        開程式背景自動連（ETH 優先 → USB 序列，Token 配對；跟 All in Test 同一份設定），Windows 走 w2agent、Linux 走 u2agent。"""
         row = ttk.Frame(f)
         row.pack(fill="x")
-        ttk.Checkbutton(row, text="啟用自動認碟（Linux SSH NVMe rescan）", variable=self._bv("nvme_on", False),
+        ttk.Checkbutton(row, text="啟用自動認碟（測試主機 NVMe rescan）", variable=self._bv("nvme_on", False),
                         command=self._nvme_toggle).pack(side="left")
         self.nvme_box = ttk.Frame(f)
         r = ttk.Frame(self.nvme_box)
         r.pack(fill="x", pady=(4, 0))
-        for lab, key, d, w, kw in (("主機", "nvme_host", "", 16, {}), ("埠", "nvme_port", "22", 5, {}),
-                                   ("帳號", "nvme_user", "root", 10, {}), ("密碼", "nvme_pw", "", 12, {"show": "*"})):
-            ttk.Label(r, text=lab).pack(side="left")
-            ttk.Entry(r, textvariable=self._sv(key, d), width=w, **kw).pack(side="left", padx=(4, 10))
+        ttk.Label(r, text="測試主機").pack(side="left")
+        self.v_host_line = tk.StringVar(self, value="連線中…")
+        ttk.Label(r, textvariable=self.v_host_line, font=(self.fam, 10, "bold"), foreground="#0958d9").pack(side="left", padx=(6, 12))
         b = ttk.Button(r, text="↻ 立刻 rescan", style="U.Small.TButton", command=self._nvme_now)
         b.pack(side="left")
-        self.Tip(b, "echo 1 > /sys/bus/pci/rescan → 等「列舉等」秒數 → nvme list ＋ lspci link；結果在右欄 NVMe 認碟")
+        self.Tip(b, "Windows（w2agent）：@rescan（pnputil /scan-devices）→ nvme list ＋ @nvme_link；"
+                    "Linux（u2agent）：echo 1 > /sys/bus/pci/rescan → nvme list ＋ lspci link。結果在右欄 NVMe 認碟")
+        b2 = ttk.Button(r, text="配對／帳密…", style="U.Small.TButton", command=self._host_pair)
+        b2.pack(side="left", padx=(6, 0))
+        self.Tip(b2, "測試主機還沒有 Token 時配對一次（Win11：免密碼配對或系統管理員帳密；Linux：SSH 帳密讀 Token）。"
+                     "配對結果存在 All in Test 共用設定，兩邊程式共用")
         r1 = ttk.Frame(self.nvme_box)
         r1.pack(fill="x", pady=(6, 0))
         self.cb_nvme_auto = ttk.Checkbutton(r1, text="ARB／上電擷取後自動 rescan 判定", variable=self._bv("nvme_auto", True),
@@ -911,20 +975,25 @@ class WaveSaverUI(tk.Tk):
         ttk.Checkbutton(r2, text="掉盤時停止", variable=self._bv("nvme_stop_drop", False)).pack(side="left", padx=(14, 0))
         c2 = ttk.Checkbutton(r2, text="rescan 前先 remove", variable=self._bv("nvme_remove", False))
         c2.pack(side="left", padx=(14, 0))
-        self.Tip(c2, "rescan 前先 remove 舊裝置（較抓得到掉盤）；Linux 系統碟是 NVMe 時勿用")
+        self.Tip(c2, "rescan 前先 remove 舊裝置（較抓得到掉盤）；系統碟／使用中的 NVMe 不會移除（w2agent 會擋）")
         self.v_nvme_hint = tk.StringVar(self, value="")
         ttk.Label(self.nvme_box, textvariable=self.v_nvme_hint, style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
-        self.v["nvme_host"].trace_add("write", lambda *_: self._nvme_auto_changed())
-        for k in ("nvme_host", "nvme_port", "nvme_user", "nvme_pw"):
-            self.v[k].trace_add("write", self._linux_snap_update)
-        self._linux_snap_update()
         # 預設關閉：不 pack nvme_box（收合不留空白）
+
+    def _host_up(self):
+        if self.demo:
+            return True
+        L = self.pclink
+        try:
+            return L is not None and L.linux_state() == "ok"
+        except Exception:  # noqa: BLE001
+            return False
 
     def _nvme_auto_changed(self):
         if not hasattr(self, "v_nvme_hint"):
             return
-        if not self.v["nvme_host"].get().strip() and not self.demo:
-            self.v_nvme_hint.set("← 先填 Linux 主機")
+        if not self._host_up():
+            self.v_nvme_hint.set("測試主機還沒連上：開機完成後會自動連線（w2agent／u2agent）；第一次請按「配對／帳密…」")
         elif self.v["nvme_auto"].get():
             self.v_nvme_hint.set("ARB 每個 case 跑完／上電擷取後，背景 rescan → 判定（OK／掉盤／降速／降寬）寫進 summary.csv、TestID_結果.csv")
         else:
@@ -935,17 +1004,12 @@ class WaveSaverUI(tk.Tk):
         if on:
             self.nvme_box.pack(fill="x")
             self._nvme_ensure_tab()
-            self._linux_chip_visible(True)
             self._nvme_auto_changed()
-            if start:
-                self._linux_start()
-                if self.demo:
-                    self.after(50, self._nvme_now)
+            if start and self.demo:
+                self.after(50, self._nvme_now)
         else:
             self.nvme_box.pack_forget()
             self._nvme_drop_tab()
-            self._linux_stop()
-            self._linux_chip_visible(False)
 
     def _nvme_ensure_tab(self):
         if self.nvme_tab is not None:
@@ -1017,91 +1081,100 @@ class WaveSaverUI(tk.Tk):
             wait = float(self.v["nvme_wait"].get() or 2)
         except ValueError:
             wait = 2.0
-        cfg, ln, demo = self._linux_cfg(), self.linux_link, self.demo
+        L, demo = self.pclink, self.demo
 
         def job():
             from . import nvmehost as NH
             try:
-                if ln is not None and ln.up:
-                    rows, note = ln.call(lambda h: NH.rescan_and_list(h, wait_s=wait))
-                else:
-                    h = NH.connect(cfg["host"] or (NH.DEMO_HOST if demo else ""), port=cfg["port"], user=cfg["user"],
-                                   password=cfg["password"], sim=demo)
-                    try:
-                        rows, note = NH.rescan_and_list(h, wait_s=wait)
-                    finally:
-                        try:
-                            h.close()
-                        except Exception:  # noqa: BLE001
-                            pass
+                h = NH.SimHost() if demo else NH.agent_host(L)
+                rows, note = NH.rescan_and_list(h, wait_s=wait)
                 self.q_ui.put(("nvme", rows, note))
             except Exception as e:  # noqa: BLE001
                 self.q_ui.put(("nvme", {"error": str(e)}, str(e)))
         threading.Thread(target=job, daemon=True).start()
 
-    def _linux_snap_update(self, *_a):
-        """主執行緒：Linux 連線欄位快照（LinuxLink 背景執行緒只讀快照，不碰 Tk 變數）"""
-        self._linux_snap = {"host": self.v["nvme_host"].get().strip(), "port": self.v["nvme_port"].get() or "22",
-                            "user": self.v["nvme_user"].get().strip() or "root", "password": self.v["nvme_pw"].get()}
-
-    def _linux_cfg(self):
-        return dict(getattr(self, "_linux_snap", None) or {"host": "", "port": "22", "user": "root", "password": ""})
-
-    def _linux_label(self):
-        host = self._linux_cfg()["host"]
-        if not host:
-            from .nvmehost import DEMO_HOST
-            host = DEMO_HOST if self.demo else "（未填主機）"
-        return f"Linux {host}"
-
-    def _linux_tip_text(self):
-        info = self._linux_info or {}
-        last = self._linux_last_check
-        last_s = _dt.datetime.fromtimestamp(last).strftime("%Y-%m-%d %H:%M:%S") if last else "—"
-        st = {"up": "已連線", "connecting": "連線中…", "down": "失敗，背景重連中", "idle": "待命（未連線）"}.get(
-            self._linux_state, self._linux_state)
-        return (f"主機名稱：{info.get('hostname') or '—'}\n核心：{info.get('kernel') or '—'}\n"
-                f"帳號：{info.get('user') or self._linux_cfg()['user']}\n上次檢查：{last_s}\n狀態：{st}")
-
-    def _linux_chip_visible(self, on):
-        if on:
-            self.v_linux_name.set(self._linux_label())
-            if not self.linux_chip.winfo_ismapped():
-                self.linux_chip.pack(side="left", padx=(0, 14))
-        else:
-            self.linux_chip.pack_forget()
-
-    def _on_linux_link(self, state, detail, info, last_check):
-        self._linux_state, self._linux_info, self._linux_last_check = state, info or {}, last_check
-        self.v_linux_name.set(self._linux_label())
-        self.st_var["Linux"].set({"up": "", "connecting": "連線中…", "down": "⚠ 斷線"}.get(
-            state, "未連線" if detail == "未填主機" else ""))
+    # ---- 測試主機（u2core.pclink：Windows w2agent／Linux u2agent，開程式自動連線）
+    def _host_start(self):
+        """實機：拿 All in Test 共用的 pclink（設定在 %APPDATA%/U2TestSuite/shared.json）→ 背景自動連線。示範：不連。"""
+        if self.demo:
+            self.v_host_name.set("Linux · 模擬")
+            self.st_var["Host"].set("")
+            self.rows["Host"].dot.set(PASS_C[0])
+            self.v_host_line.set("模擬測試主機（示範）")
+            return
         try:
-            self.rows["Linux"].dot.set(PASS_C[0] if state == "up" else FAIL_C[0] if state == "down" else "#8C959F")
+            from u2core import pclink
+            L = pclink.get(self)
+            L.S.sim.set(False)
+            L.S.any_running = lambda: False          # 擷取中也要自動重連（DUT 斷電不影響測試主機）
+            self.pclink = L
+            L.auto_connect(self)
+            L.start_autolink()
+        except Exception as e:  # noqa: BLE001
+            self.pclink = None
+            self.st_var["Host"].set(f"⚠ 無法啟動自動連線：{str(e).splitlines()[0][:80] if str(e) else type(e).__name__}")
+            self.log(f"⚠ 測試主機自動連線啟動失敗：{type(e).__name__}: {e}")
+            return
+        self.after(500, self._host_tick)
+
+    def _host_text(self):
+        L = self.pclink
+        try:
+            from u2core import agenticon as AI
+            return AI.chip_text(L)
         except Exception:  # noqa: BLE001
-            pass
+            st = L.linux_state() if L is not None else "off"
+            return {"ok": "測試主機已連線", "lost": "測試主機斷線（重新連線中）"}.get(st, "測試主機未連線")
 
-    def _linux_start(self):
-        from . import nvmehost as NH
-        self._linux_stop()
-        self.v_linux_name.set(self._linux_label())
-        self.linux_link = NH.LinuxLink(self._linux_cfg, log=self.log, on_state=lambda *a: self.q_ui.put(("linux",) + a),
-                                       sim=self.demo)
-        self.linux_link.start()
-
-    def _linux_stop(self):
-        ln, self.linux_link = self.linux_link, None
-        if ln is not None:
+    def _host_tick(self):
+        """每秒更新 ① 測試主機燈與 ④ 主機列（主執行緒；只讀 pclink 狀態，不做 I/O）"""
+        L = self.pclink
+        if L is None:
+            return
+        try:
+            st = L.linux_state()
+            txt = self._host_text()
+            self.v_host_name.set(txt.split(" · ")[0] if st == "ok" else "測試主機")
+            self.st_var["Host"].set({"ok": txt.partition(" · ")[2], "lost": "⚠ 斷線，重新連線中"}.get(st, "等開機／自動連線中…"))
+            self.rows["Host"].dot.set(PASS_C[0] if st == "ok" else FAIL_C[0] if st == "lost" else "#8C959F")
             try:
-                ln.stop()
+                where = L.where()
             except Exception:  # noqa: BLE001
-                pass
-        self._linux_state, self._linux_info, self._linux_last_check = "idle", {}, None
-        self.st_var["Linux"].set("")
-        try:
-            self.rows["Linux"].dot.set("#8C959F")
+                where = ""
+            self.v_host_line.set(txt + (f"　{where}" if st == "ok" and where else ""))
+            if st != getattr(self, "_host_last", None):
+                self._host_last = st
+                self.log(f"測試主機：{txt}" + (f"（{where}）" if where else ""))
+                self._nvme_auto_changed()
         except Exception:  # noqa: BLE001
             pass
+        try:
+            self.after(1000, self._host_tick)
+        except tk.TclError:
+            pass
+
+    def _host_tip_text(self):
+        if self.demo:
+            return "示範：模擬測試主機"
+        L = self.pclink
+        if L is None:
+            return "測試主機自動連線沒有啟動（找不到 All in Test 的 u2core.pclink）"
+        try:
+            note = getattr(L, "autolink_note", "") or ""
+            return f"{self._host_text()}\n{L.where()}" + (f"\n{note}" if note else "") + \
+                "\n開程式自動連線：ETH 優先 → USB 序列；設定與 Token 跟 All in Test 共用"
+        except Exception:  # noqa: BLE001
+            return self._host_text()
+
+    def _host_pair(self):
+        if self.demo or self.pclink is None:
+            return
+        try:
+            from u2core import pclink
+            L = self.pclink
+            pclink.ssh_once_dialog(L, L.cfg().get("agent_net_host") or "")
+        except Exception as e:  # noqa: BLE001
+            self.v_status.set(f"✗ 配對視窗開不起來：{e}")
 
     def _nvme_cfg(self):
         if not self.v["nvme_on"].get():
@@ -1110,17 +1183,14 @@ class WaveSaverUI(tk.Tk):
             wait = float(self.v["nvme_wait"].get() or 2)
         except ValueError:
             wait = 2.0
-        try:
-            port = int(float(self.v["nvme_port"].get() or 22))
-        except ValueError:
-            port = 22
-        host = self.v["nvme_host"].get().strip()
-        if not host and self.demo:
-            from .nvmehost import DEMO_HOST
-            host = DEMO_HOST
-        return {"on": True, "sim": bool(self.demo), "host": host, "port": port,
-                "user": self.v["nvme_user"].get().strip() or "root", "password": self.v["nvme_pw"].get(), "wait_s": wait,
-                "auto": bool(self.v["nvme_auto"].get() and host), "settle_s": self.v["nvme_settle"].get(),
+        host = "模擬測試主機" if self.demo else self._host_text()
+        if not self.demo and self.pclink is not None:
+            try:
+                host += f"（{self.pclink.where()}）"
+            except Exception:  # noqa: BLE001
+                pass
+        return {"on": True, "sim": bool(self.demo), "agent": self.pclink, "host": host, "wait_s": wait,
+                "auto": bool(self.v["nvme_auto"].get()), "settle_s": self.v["nvme_settle"].get(),
                 "timeout_s": self.v["nvme_timeout"].get(), "retries": self.v["nvme_retries"].get(),
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
@@ -1274,10 +1344,9 @@ class WaveSaverUI(tk.Tk):
         self.psu = Link("N6705", fac, log=self.log, on_state=lambda *a: self.q_ui.put(("link",) + a),
                         on_setup=self._psu_setup, name="N6705")
         self.psu.start()
-        if self.v["nvme_on"].get():
-            self._linux_start()
-            if self.demo:
-                self.after(300, self._nvme_now)
+        self._host_start()                           # 測試主機（w2agent／u2agent）開程式就自動連線
+        if self.v["nvme_on"].get() and self.demo:
+            self.after(300, self._nvme_now)
         self.after(1500, self._live_tick)
 
     def _psu_setup(self, dev, first):
@@ -1410,8 +1479,6 @@ class WaveSaverUI(tk.Tk):
                     self._log_line(it[1])
                 elif k == "link":
                     self._on_link(*it[1:])
-                elif k == "linux":
-                    self._on_linux_link(*it[1:])
                 elif k == "bg":
                     self.bg_result(*it[1:])
                 elif k == "cap":
@@ -1424,11 +1491,13 @@ class WaveSaverUI(tk.Tk):
                     on = it[1]
                     self._psu_state = "run" if on else "idle"
                     self.v_psu_bar.set("N6705 輸出：" + ("ON " + "、".join(f"CH{c}" for c in on) if on else "全部 OFF"))
+                elif k == "ps":
+                    self.v_ps_read.set(it[1])
                 elif k == "html":
                     self._on_html(it[1], it[2])
                 elif k == "nvme":
                     rows, note = it[1], it[2]
-                    self.log(f"Linux NVMe rescan：{note}")
+                    self.log(f"測試主機 NVMe rescan：{note}")
                     self._nvme_fill(rows)
         except queue.Empty:
             pass
@@ -1712,7 +1781,11 @@ class WaveSaverUI(tk.Tk):
                 self.cap.th.join(3.0)                 # 等 N6705 安全中止送完
         for ln in list(self.links.values()) + ([self.psu] if self.psu else []):
             ln.close()
-        self._linux_stop()
+        try:                                          # 放開測試主機的 COM／網路連線（下次開程式再自動連）
+            if self.pclink is not None:
+                self.pclink.close_all()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             self._persist_sash()
             self.ui_store.save()
