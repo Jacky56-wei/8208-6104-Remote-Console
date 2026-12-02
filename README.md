@@ -9,6 +9,13 @@
 
 ## 更新紀錄
 
+## 0.012 Test ID case 表（勾選要跑的 case）；cmd 不再跳 findfont 警告（2026-12-02 使用者：「這個不是很多個test case」「不該跳出這個」）
+
+- **② case 表**：選 Test ID 後下面列出每一個 case（跑｜Case｜條件｜Point｜ARB 長度 ms）。點「跑」欄 ☑／☐ 切換、「全選／全不選」；點一列 → 預覽只畫那個 case（再點一次回到全部）。⚡ ARB＋擷取只跑勾選的 case（循環 N 次 × 勾選數），TestID_結果.csv 的 Case 編號照原本；全部不勾會擋下來。新函式 `arbtpl.case_rows`、Capture `cfg["arb"]["cases"]`。
+- **findfont 警告**：程式寫死 Linux 的「Noto Sans CJK JP」，Windows 沒有就每畫一次圖在 cmd 印一行。新模組 `mplfont.py`：只用這台電腦已安裝的字型（Microsoft JhengHei 優先），matplotlib 字型 logger 調到 ERROR。
+- **run.bat 改用 pythonw 啟動**，cmd 視窗不再留著（紀錄照寫 `桌面\scope waveform\scope_wave_saver.log`）；要看主控台輸出用 `run.bat --console`。
+- 測試：`tests` 89 passed（新增只用已安裝字型）＋ `gui_smoke_simple.py` 7 項（新增：Test ID 11 case 表 6 列、勾 1、3 → 實際只跑 Case 1、3）。
+
 ## 0.011 測試主機改用 w2agent／u2agent 自動連線；CH3 不帶電壓＋電源手動預設 0 V；HTML 放每個 ARB case 的實圖與波形（2026-12-02 使用者：「這裡用w2agent」「OS自動連線」「改CH3 不帶電壓，用人工去設定ARB或調整POWER SUPPLY VOLTAGE，DEFAULT 0V」「波形和實圖要放進HTML，且ARB CASE 也要有單一張波形」）
 
 - **④ 自動認碟改走測試主機 agent**：拿掉 SSH 主機／埠／帳號／密碼欄。開程式就用 All in Test 共用的 `u2core.pclink` 背景自動連線（RJ45 優先 → USB 序列；Token 配對；設定在 `%APPDATA%\U2TestSuite\shared.json`，跟 All in Test 共用），Windows 走 **w2agent**、Linux 走 **u2agent**，自動判斷。① 多一個「測試主機」燈（顯示「Win11 · w2agent x.x」／「Linux · u2agent x.x」），④ 有「配對／帳密…」。
@@ -208,7 +215,7 @@ flowchart TB
 
 需要：Python 3.10–3.13（64 位元）、NI-VISA 或 Keysight IO Libraries、Autotest_tool（放同一層會自動找到，例 `C:\SSD_Tool\Autotest_tool`）。套件見 `requirements.txt`（numpy、matplotlib、pillow、pyvisa、pyvisa-py、pyserial、paramiko）。測試主機要裝 w2agent（Windows）或 u2agent（Linux），配對設定跟 All in Test 共用。
 
-**雙擊 `run.bat`**（第一次建 `.venv` 裝套件；舊 `.venv` 缺 paramiko／pyserial 會補裝）。預設接實機；示範模式：`run.bat --demo`。本機 clone 只要 `git pull`。
+**雙擊 `run.bat`**（第一次建 `.venv` 裝套件；舊 `.venv` 缺 paramiko／pyserial 會補裝；用 pythonw 啟動、不留 cmd 視窗，除錯用 `run.bat --console`）。預設接實機；示範模式：`run.bat --demo`。本機 clone 只要 `git pull`。
 
 ```bat
 py -3 -m pip install -r requirements.txt

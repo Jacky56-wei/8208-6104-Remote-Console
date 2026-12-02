@@ -283,7 +283,13 @@ class Capture:
         self._arb_cfgs = []                                  # 這次的 ARB（報告的「ARB 波形」單張圖）
         for x in a["chans"]:
             ns = T.n_sweep(x["tpl"], x["p"])
-            idx = ((seq - 1) % ns) if a.get("sweep_mode", "each") == "each" else None
+            sel = [int(i) for i in (a.get("cases") or []) if 0 <= int(i) < ns]   # ② case 表勾選的（空 = 全部）
+            if a.get("sweep_mode", "each") != "each":
+                idx = None
+            elif sel:
+                idx = sel[(seq - 1) % len(sel)]
+            else:
+                idx = (seq - 1) % ns
             cfg = T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
             cmds = self.psu.call(lambda d, cfg=cfg, lb=x.get("label", ""): N.download(d, cfg, lb))
             self._arb_cfgs.append((x, cfg))

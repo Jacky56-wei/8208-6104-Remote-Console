@@ -10,15 +10,13 @@ from __future__ import annotations
 import numpy as np
 
 COLORS = ("#F2C744", "#E0457B", "#0E9BD8", "#3BB273", "#8250DF", "#BC4C00", "#0077B3", "#CF222E")
-FONTS = ["Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans CJK JP", "DejaVu Sans"]
 MAX_PTS = 4000
 
 
 def _fig(w_in, h_in, dpi=90):
     from matplotlib.figure import Figure
-    import matplotlib
-    matplotlib.rcParams["font.sans-serif"] = FONTS + list(matplotlib.rcParams.get("font.sans-serif", []))
-    matplotlib.rcParams["axes.unicode_minus"] = False
+    from .mplfont import setup
+    setup()
     return Figure(figsize=(w_in, h_in), dpi=dpi, facecolor="#FFFFFF")
 
 
