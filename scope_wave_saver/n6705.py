@@ -193,10 +193,34 @@ def start(dev, chans, output_on=True):
     return cmds
 
 
-def output_states(dev, chans=(1, 2, 3, 4)):
-    """各通道輸出 ON/OFF（OUTP? (@n) → 1/0）→ {ch: bool}；GUI 的「N6705 輸出」燈條每秒問一次"""
+def installed_channels(dev):
+    """有插模組的通道（SYST:CHAN:LIST? → 例 (@1,3)）；讀不到 → (1, 2, 3, 4)。結果記在 dev 上，同一次連線只問一次。
+    2026-12-02 實機：N6705C 只有 CH1、CH3 有模組，問 OUTP? (@2) 沒有回應 → 每 11 s 一次 VI_ERROR_TMO、
+    N6705 一直「斷線→重連」，擷取每次在 arm 時被打斷，ARB 從沒跑。"""
+    got = getattr(dev, "_chans", None)
+    if got:
+        return got
+    import re
+    chans = (1, 2, 3, 4)
+    try:
+        r = str(dev.q("SYST:CHAN:LIST?"))
+        nums = tuple(sorted({int(x) for x in re.findall(r"\d+", r.split("@", 1)[-1]) if 1 <= int(x) <= 4}))
+        if nums:
+            chans = nums
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        dev._chans = chans
+    except Exception:  # noqa: BLE001
+        pass
+    return chans
+
+
+def output_states(dev, chans=None):
+    """各通道輸出 ON/OFF（OUTP? (@n) → 1/0）→ {ch: bool}；GUI 的「N6705 輸出」燈條每 0.5 s 問一次。
+    只問有插模組的通道（沒插的通道 OUTP? 不回應 → VISA 逾時）"""
     out = {}
-    for ch in chans:
+    for ch in (chans or installed_channels(dev)):
         r = str(dev.q(f"OUTP? (@{int(ch)})")).strip().upper()
         out[int(ch)] = r.split(",")[0] in ("1", "ON", "+1")
     return out

@@ -135,7 +135,8 @@ class WaveSaverUI(tk.Tk):
         ttk.Button(bar, text="⤓ 讀回儀器設定", width=14, command=self.read_settings).pack(side="left", padx=(4, 0))
         ttk.Button(bar, text="⤒ 寫入儀器設定", width=14, command=self.write_settings).pack(side="left", padx=(4, 6))
         # 2026-11-29 使用者：「沒必要 UI 呈現都可以刪除」→ 拿掉沒接功能的「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」
-        self.lb_v = tk.Label(bar, text="已同步", font=(self.fam, 15, "bold"), fg=PASS_C[0], bg=PASS_C[1], width=8)
+        self.lb_v = tk.Label(bar, text="已同步" if self.demo else "未連線", font=(self.fam, 15, "bold"),   # 12-02：實機要兩台都連上才算
+                             fg=(PASS_C if self.demo else ERR_C)[0], bg=(PASS_C if self.demo else ERR_C)[1], width=8)
         self.lb_v.pack(side="right")
         ttk.Label(bar, text="主 / 輔觸發", style="Muted.TLabel").pack(side="right", padx=4)
         from . import screenfit as SF                    # 11-30 使用者：LCD 大小自動偵測；可手動改（重開生效）
@@ -853,7 +854,8 @@ class WaveSaverUI(tk.Tk):
         self.fig = Figure(figsize=(11, 8.5), dpi=96, facecolor="#FFFFFF")
         self.canvas = FigureCanvasTkAgg(self.fig, wf)
         self.canvas.get_tk_widget().pack(fill="both", expand=True)
-        self.waves = {m: _demo_waves(m) for m in (MASTER_DEF, SLAVE_DEF)}
+        # 12-02：實機模式一開始不畫假波形（原本實機也顯示示範波形，看起來像有量到）
+        self.waves = {m: (_demo_waves(m) if self.demo else {}) for m in (MASTER_DEF, SLAVE_DEF)}
         self._draw()
         # -- 時序（預設收合；擷取後會展開）
         seqf = self._right_card("seqv", "上 / 下電時序（表＋圖，可拉分隔條）", default_open=False, weight=2.0)
@@ -1703,6 +1705,10 @@ class WaveSaverUI(tk.Tk):
         tag = "" if first else "（重連後）"
         try:
             dev.w("*CLS")
+            from . import n6705 as N
+            if not dev.sim:
+                ch = N.installed_channels(dev)                     # 12-02：先記下有模組的通道（燈條只問這些）
+                self._bg("N6705", "模組通道" + tag, True, "CH " + "、".join(str(c) for c in ch))
             from u2core import timesync
             msg = timesync.sync(dev.q, dev.w, dev.idn)
             self._bg("N6705", "對時（中控電腦時間）" + tag, "失敗" not in msg and "未當成成功" not in msg, msg)
@@ -1746,6 +1752,11 @@ class WaveSaverUI(tk.Tk):
                 return True, "模擬示波器：DATE 略過"
             from u2core.scopeext import set_clock
             msg = set_clock(dev.w, dev.q)
+            if "✓" not in msg and "仍差" in msg:              # 12-02 實機：示波器 Date/Time 被鎖（SNTP／權限）→ 不當錯誤
+                import re as _re
+                d = _re.search(r"仍差 ([+-]?[\d.]+) s", msg)
+                return True, (f"示波器時鐘鎖住（差 {d.group(1)} s），不改；存檔時間一律用中控電腦" if d else
+                              "示波器時鐘鎖住，不改；存檔時間一律用中控電腦")
             return ("✓" in msg), msg
 
         def sync():
@@ -1800,9 +1811,21 @@ class WaveSaverUI(tk.Tk):
         except Exception:  # noqa: BLE001
             pass
         if not (self.cap and self.cap.running):
+            self._sync_pill()
             ups = [k for k, ln in self.links.items() if ln.up]
             self.v_status.set("兩台已連線，待命" if len(ups) == 2 else
                               "、".join(f"{k} {'已連線' if self.links[k].up else '斷線 / 連線中'}" for k in self.links))
+
+    def _sync_pill(self):
+        """右上「主 / 輔觸發」：兩台都連上（連線後背景已設 AUX OUT → EXT）才是已同步；否則寫哪一台沒連上"""
+        down = [m for m, ln in self.links.items() if not ln.up]
+        try:
+            if not down:
+                self.lb_v.configure(text="已同步", fg=PASS_C[0], bg=PASS_C[1])
+            else:
+                self.lb_v.configure(text=("未連線" if len(down) == 2 else f"{down[0][:4]} 未連"), fg=ERR_C[0], bg=ERR_C[1])
+        except tk.TclError:
+            pass
 
     def _on_psu_link(self, state, detail):
         m, lb = "N6705", self.bg_warn.get("N6705")
@@ -2712,7 +2735,7 @@ class WaveSaverUI(tk.Tk):
             self.btn_go.configure(state="normal")
             self.btn_arb.configure(state="normal")
             self.btn_stop.configure(state="disabled")
-            self.lb_v.configure(text="已同步", fg=PASS_C[0], bg=PASS_C[1])
+            self._sync_pill()
             if kind == "finished":
                 gaps = d.get("gaps") or []
                 self.v_prog.set(self._prog_text(d["n"], N, "完成") + (f"（斷線空檔 {len(gaps)} 次）" if gaps else ""))
@@ -2821,7 +2844,7 @@ class WaveSaverUI(tk.Tk):
         every = {"0.5 s": 0.5, "1 s": 1.0, "2 s": 2.0, "5 s": 5.0}.get(self.v["shot_every"].get())
         if not busy and not getattr(self, "_live_busy", False):
             ups = [m for m, ln in self.links.items() if ln.up]
-            live = bool(self.v["live"].get() and every and len(ups) == 2)
+            live = bool(self.v["live"].get() and every and ups)        # 12-02：一台連上就更新那一台（另一台顯示示意圖）
             self._live_busy = True
 
             def job():
@@ -2842,7 +2865,7 @@ class WaveSaverUI(tk.Tk):
                     pass                                          # 斷線已由 Link 處理（紀錄 ＋ 重連）
                 finally:
                     self._live_busy = False
-                if out and len(out) == 2:
+                if out:
                     self.q_ui.put(("shots", out))
             threading.Thread(target=job, daemon=True).start()
         self.after(int(1000 * (every or 3.0)), self._live_tick)
@@ -2864,12 +2887,17 @@ class WaveSaverUI(tk.Tk):
 
     def _draw(self):
         self.fig.clear()
+        if not any(self.waves.get(m) for m in (MASTER_DEF, SLAVE_DEF)):
+            self.fig.text(0.5, 0.5, "尚未擷取（按 ▶ 擷取＋存檔 後顯示讀回的波形）", ha="center", va="center",
+                          fontsize=12, color="#57606a", family=[self.fam, "Noto Sans CJK JP", "DejaVu Sans"])
+            self.canvas.draw_idle()
+            return
         merge = self.v_view.get() == "merge"
         stack = self.v["stack"].get()
         roles = ((SLAVE_DEF, "輔 SLAVE"), (MASTER_DEF, "主 MASTER"))      # 左 = 輔、右 = 主
         fam = [self.fam, "Noto Sans CJK JP", "DejaVu Sans"]
         if merge:
-            allw = [(m, role, i, w) for m, role in roles for i, w in self.waves[m].items()]
+            allw = [(m, role, i, w) for m, role in roles for i, w in (self.waves.get(m) or {}).items()]
             allw.sort(key=lambda x: name_rank(NAMES[x[0]][x[2] - 1] if 1 <= x[2] <= len(NAMES[x[0]]) else ""))
             n = len(allw)
             for k, (m, role, i, (t, y)) in enumerate(allw):
@@ -2891,8 +2919,10 @@ class WaveSaverUI(tk.Tk):
         else:
             gs = self.fig.add_gridspec(8, 2, wspace=0.18, hspace=0.12)
             for col_i, (m, role) in enumerate(roles):
-                w = self.waves[m]
+                w = self.waves.get(m) or {}
                 n = len(w)
+                if not n:
+                    continue
                 for k, (i, (t, y)) in enumerate(w.items()):
                     rows = slice(k * 8 // n, (k + 1) * 8 // n)
                     ax = self.fig.add_subplot(gs[rows, col_i])
