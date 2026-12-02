@@ -183,7 +183,7 @@ class Capture:
         self._nv = NV.AutoRescan(c.get("nvme"), run_dir_fn=lambda: self.run_dir, log=self.log, stop_evt=self.stop_evt)
         if self._nv.enabled:
             n = self._nv.n
-            self.log(f"Linux 自動 rescan 認盤：開（上電後等 {n['settle_s']:g} s、逾時 {n['timeout_s']:g} s、重試 {n['retries']} 次"
+            self.log(f"測試主機自動 rescan 認盤：開（上電後等 {n['settle_s']:g} s、逾時 {n['timeout_s']:g} s、重試 {n['retries']} 次"
                      + (f"、預期 {n['expect']}" if n.get('expect') else "、link 以第一次 OK 為基準")
                      + ("、掉盤時停止擷取" if n.get('stop_on_drop') else "") + "）")
         self.log(f"▶ 開始擷取：{'一直到 ■ 停止' if n_tot <= 0 else f'{n_tot} 次'} → {self.run_dir}")
@@ -386,7 +386,7 @@ class Capture:
     @staticmethod
     def _rec(nv):
         if not nv:
-            return "N/A", "沒有啟用 Linux NVMe rescan"
+            return "N/A", "沒有啟用自動認碟（NVMe rescan）"
         r = nv.get("result")
         if r == NV.OK:
             return "PASS", ""
@@ -432,7 +432,7 @@ class Capture:
         if self._nv is None or not self._nv.enabled:
             return
         if self._nv.kick(seq, phase, delay_s):
-            self.log(f"Linux 自動 rescan（第 {seq} 次，{phase}）：{delay_s:.1f} s 後在背景開始")
+            self.log(f"自動 rescan（第 {seq} 次，{phase}）：{delay_s:.1f} s 後在背景開始")
 
     def _nvme_gate(self, seq, res, prog=None, pre=False):
         """2026-12-02 使用者：「每個 test case loop 認到 NVMe 後再跑下個 test case loop 一直重複」→
@@ -511,14 +511,14 @@ class Capture:
         if self._nv is None or not self._nv.pending(seq):
             return None
         if prog:
-            prog("nvme", msg="等 Linux rescan 認盤")
+            prog("nvme", msg="等測試主機 rescan 認盤")
         res = self._nv.wait(seq)
         res = self._nvme_gate(seq, res, prog)
         self._nvme_last = res
         if res is None:
             return None
         lvl = "✓" if res["result"] == NV.OK else "⚠"
-        self.log(f"{lvl} Linux 認盤（第 {seq} 次，{res.get('phase', '')}）：{res['result']}　找到 {res['found']} 顆"
+        self.log(f"{lvl} 認盤（第 {seq} 次，{res.get('phase', '')}）：{res['result']}　找到 {res['found']} 顆"
                  f"　link {res.get('link') or '—'}" + (f"（基準 {res['baseline']}）" if res.get("baseline") else "")
                  + (f"　{res['detail']}" if res.get("detail") else "") + (f"　rescan {res['attempts']} 次" if res.get("attempts", 1) > 1 else ""))
         for d in res.get("drives") or []:

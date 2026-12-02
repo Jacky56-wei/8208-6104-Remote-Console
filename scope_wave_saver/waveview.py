@@ -127,8 +127,12 @@ class WaveView(ttk.Frame):
         for m in ("分軌", "疊圖"):
             ttk.Radiobutton(tb, text=m, value=m, variable=self.mode, command=self.redraw).pack(side="left", padx=(8, 0))
         self.v_info = tk.StringVar(self, value="擷取後顯示波形（PC 用 raw data 畫、自動縮放）")
-        ttk.Label(tb, textvariable=self.v_info, style="U.Muted.TLabel").pack(side="left", padx=10)
+        self.lb_info = ttk.Label(tb, textvariable=self.v_info, style="U.Muted.TLabel", justify="left")
+        self.lb_info.pack(side="left", padx=10)
+        from .tkfit import autowrap
+        autowrap(self.lb_info, pad=16, minimum=80, siblings=True)          # 窄的時候換行，不切字
         if tip is not None:
+            tip(self.lb_info, "滾輪 = 以游標為中心縮放時間；左鍵拖曳 = 平移；雙擊 = 回到觀察區；點下方概覽條 = 跳到那裡")
             tip(self.btn_obs, "自動找所有通道開始變化 → 最後變化的區間，前後留 25 %（每次擷取自動套用）；雙擊波形也是")
             tip(self.btn_fit, "整段（示波器擷取的全部時間）")
         self.fig = Figure(figsize=(6, 4), dpi=96, facecolor=BG)
@@ -252,8 +256,7 @@ class WaveView(ttk.Frame):
         ov.set_yticks([])
         ov.text(-0.005, 0.5, "概覽", color="#8C959F", ha="right", va="center", transform=ov.transAxes,
                 family=self.fam, fontsize=8, clip_on=False)
-        self.v_info.set(f"{getattr(self, 'title', '')}　時間 {_fmt_t(t0)} → {_fmt_t(t1)}（寬 {_fmt_t(t1 - t0)}）"
-                        "　滾輪縮放、拖曳平移、雙擊 = 觀察區")
+        self.v_info.set(f"{getattr(self, 'title', '')}　{_fmt_t(t0)} → {_fmt_t(t1)}（寬 {_fmt_t(t1 - t0)}）")
         self.cv.draw_idle()
 
     @staticmethod

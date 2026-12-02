@@ -266,6 +266,14 @@ class SimpleGuiTest(unittest.TestCase):
         self.assertEqual((arb["nsweep"], arb["cases"]), (2, [0, 2]))
         self.assertIn("勾 2 個", a.v_case_sum.get())
         a.v["folder"].set(self.tmp)
+        # 12-02 全面檢查：④ 啟用、只勾「認到才跑」沒勾「自動 rescan 判定」→ 認碟關卡照樣要做（以前會整個跳過）
+        a.v["nvme_on"].set(True)
+        a._nvme_toggle()
+        a.v["nvme_auto"].set(False)
+        self._spin(1.5)
+        cfg = a._nvme_cfg()
+        self.assertTrue(cfg["auto"] and cfg["gate"] and cfg["pre"])
+        self.assertEqual(cfg["host_os"].get("os"), "Windows 11 Pro 24H2")
         a.start_arb_capture(loops=1)
         t = time.time()
         self._spin(1.0)
@@ -275,6 +283,11 @@ class SimpleGuiTest(unittest.TestCase):
             rows = [r for r in csv.reader(f)][1:]
         ran = [r[2] for r in rows if r[5] != "未執行"]
         self.assertEqual(ran, ["1", "3"])
+        self.assertTrue(all(r[6] == "PASS" for r in rows if r[5] != "未執行"), rows)     # 每個 case 都有認碟結果
+        self.assertTrue(os.path.isfile(os.path.join(a.cap.run_dir, "nvme_開始前.json")))
+        with open(os.path.join(a.cap.run_dir, "報告.html"), encoding="utf-8") as f:
+            html = f.read()
+        self.assertIn("Windows 11 Pro 24H2", html)                                       # 報告的測試主機有作業系統
         a._case_all(False)
         with self.assertRaises(ValueError):
             a._arb_cfg()

@@ -126,6 +126,8 @@ def _header(info, caps, end):
         dut = [("來源", "模擬模式（非實機值）")] + dut
     nv = info.get("nvme_host") or {}
     linux = [("測試主機", nv.get("主機") or RH.NA_LINUX)] + ([("帳號", nv.get("帳號"))] if nv.get("帳號") else [])
+    from . import nvmehost as NH                     # 12-02：測試主機作業系統（w2agent @sysinfo／u2agent os-release）
+    linux += NH.os_rows(nv.get("os"))
     pc = info.get("pc") or {}
     board = [("中控電腦", pc.get("主機名稱", "—")), ("主機板", pc.get("主機板", "—")), ("CPU", pc.get("CPU", "—")),
              ("記憶體", pc.get("記憶體", "—")), ("作業系統 (OS)", pc.get("OS", "—"))]
@@ -136,7 +138,7 @@ def _header(info, caps, end):
             ("模式", "DEMO 模擬" if demo else "實機"), ("測試開始", info.get("start", "")), ("測試結束", end),
             ("報告產生", _dt.datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
             ("工具", "ScopeWaveSaver（Dual Scope with Power Supply Remote）")]
-    guide = [("目的", "N6705 ARB 改變 DUT VIN，兩台示波器（主 8208HD＋輔 6104B）抓上／下電波形，ARB 後 Linux NVMe rescan 確認認盤")]
+    guide = [("目的", "N6705 ARB 改變 DUT VIN，兩台示波器（主 8208HD＋輔 6104B）抓上／下電波形，ARB 後測試主機（w2agent／u2agent）NVMe rescan 確認認盤")]
     return [("受測裝置（DUT）", dut), (RH.ENV_INST, env), (RH.ENV_LINUX, linux), ("中控電腦（主機板／CPU／記憶體／OS）", board),
             ("測試資訊（Test ID / 時間 / 版本）", rows), ("測試說明", guide)]
 
@@ -322,6 +324,6 @@ def run_info(cap):
                 getattr(getattr(ln, "dev", None), "sim", False) for ln in cap.links.values()),
             "trig": c.get("trig_text", ""), "timebase": c.get("timebase_text", ""), "ref": c.get("ref", "VIN"),
             "count": c.get("count"), "arb": arb, "instruments": inst, "pc": pc_info(),
-            "nvme_host": ({"主機": nv.get("host", ""), "帳號": nv.get("user", ""),
+            "nvme_host": ({"主機": nv.get("host", ""), "帳號": nv.get("user", ""), "os": dict(nv.get("host_os") or {}),
                            "自動 rescan": "開" if nv.get("auto") else "關", "預期 link": nv.get("expect") or "以第一次 OK 為基準"}
                           if nv.get("on") else None)}
