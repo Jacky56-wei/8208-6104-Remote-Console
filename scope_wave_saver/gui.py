@@ -1322,7 +1322,9 @@ class WaveSaverUI(tk.Tk):
             if kind == "current" and x.get("peak") is not None:
                 meas[r["name"]] = x["peak"]
             else:
-                meas[r["name"]] = SC.steady_mean(w[0], w[1], t_on=x.get("t_on") or x.get("t_hi"), kind=kind)
+                meas[r["name"]] = SC.steady_mean(w[0], w[1], t_on=x.get("t_on") or x.get("t_hi"), kind=kind,
+                                                 down=(x.get("direction") or (seq_rows[0].get("direction") if seq_rows else "up")) == "down",
+                                                 nom=x.get("nom") or r.get("nom"))
         for r in (pm_rows or []):
             lab = str(r.get("label") or "")
             v = r.get("scope") if r.get("scope") is not None else r.get("pc")
@@ -1597,7 +1599,8 @@ class WaveSaverUI(tk.Tk):
             w = waves.get((x.get("model"), int(x.get("ch") or 0)))
             if w:
                 meas[name] = SC.steady_mean(w[0], w[1], t_on=x.get("t_on") or x.get("t_hi"),
-                                            kind="current" if x.get("kind") == "current" else "rail")
+                                            kind="current" if x.get("kind") == "current" else "rail",
+                                            down=x.get("direction") == "down", nom=x.get("nom"))
         result = SC.compare_measurements(meas, seq_rows=sq_rows, noise_rows=noise_rows)
         return SC.csv_cols(result)
 

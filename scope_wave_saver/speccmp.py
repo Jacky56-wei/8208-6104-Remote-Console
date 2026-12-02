@@ -608,21 +608,29 @@ def _fmt(v, nd=5):
         return str(v)
 
 
-def steady_mean(t, y, t_on=None, kind="rail"):
-    """穩態 mean：電流用峰值；電壓取 t_on 之後（或最後 25%）的中位數。"""
+def steady_mean(t, y, t_on=None, kind="rail", down=False, nom=None):
+    """穩態 mean：電流用峰值；電壓上電取 t_on 之後（或最後 25%）的中位數。
+
+    12-02 實機：下電擷取的「穩態」在關電之前 → down=True 取 t_on（高門檻往下穿越）之前（或最前 25%），
+    否則會拿關電後的 0 V 去比設計 min，每個 rail 都變「低於設計 min」。
+    下電又找不到穿越、而且開頭就已低於標稱一半（關電早於擷取窗口）→ None（N/A：窗口內沒有關電前的穩態）。
+    """
     import numpy as np
-    t, y = (None if t is None else __import__("numpy").asarray(t, float),
-            None if y is None else __import__("numpy").asarray(y, float))
+    t = None if t is None else np.asarray(t, float)
+    y = None if y is None else np.asarray(y, float)
     if y is None or len(y) == 0:
         return None
     if kind == "current":
-        return float(y.max()) if len(y) else None
+        return float(y.max())
     if t is not None and t_on is not None and len(t) == len(y):
-        m = t >= float(t_on)
+        m = (t <= float(t_on)) if down else (t >= float(t_on))
         if int(m.sum()) >= 8:
-            return float(__import__("numpy").median(y[m]))
+            return float(np.median(y[m]))
     n = max(8, len(y) // 4)
-    return float(__import__("numpy").median(y[-n:]))
+    v = float(np.median(y[:n] if down else y[-n:]))
+    if down and t_on is None and nom and v < 0.5 * float(nom):
+        return None
+    return v
 
 
 def _public_row(form, meas):
