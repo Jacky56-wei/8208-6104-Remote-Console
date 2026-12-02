@@ -1,6 +1,6 @@
 {
  "seq": 1,
- "time": "2026-12-02T17:54:14.844",
+ "time": "2026-12-02T18:04:37.387",
  "slave_triggered": true,
  "idn": {
   "6104B": "LECROY,HDO6104B,SIM0000,MAUI (模擬)",
@@ -110,7 +110,7 @@
   "attempts": 1,
   "seq": 1,
   "phase": "Test ID 11 再 ON 之後",
-  "time": "2026-12-02 17:54:13",
+  "time": "2026-12-02 18:04:35",
   "drives": [
    {
     "dev": "/dev/nvme0n1",

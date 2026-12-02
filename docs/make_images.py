@@ -64,6 +64,24 @@ def _wait_cap(app, timeout=120):
     _spin(app, 1.0)
 
 
+def _report_shot(run_dir):
+    """報告.html 摘要頁截圖（要有 google-chrome；沒有就略過）"""
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    rep = os.path.join(run_dir, "報告.html")
+    if not chrome or not os.path.isfile(rep):
+        print("（略過 HTML 報告截圖：沒有 chrome 或沒有報告）")
+        return
+    import subprocess
+    from PIL import Image
+    tmp = os.path.join(run_dir, "_shot.png")
+    subprocess.run([chrome, "--headless", "--no-sandbox", "--disable-gpu", f"--screenshot={tmp}", "--window-size=1300,1100",
+                    "file://" + os.path.abspath(rep)], capture_output=True, timeout=60)
+    if os.path.isfile(tmp):
+        Image.open(tmp).crop((0, 0, 1300, 1000)).save(os.path.join(IMG, "10_HTML報告.png"))
+        shutil.copyfile(os.path.join(IMG, "10_HTML報告.png"), os.path.join(SHOTS, "report_html.png"))
+        print("→ docs/img/10_HTML報告.png、screenshots/report_html.png")
+
+
 def main():
     os.makedirs(IMG, exist_ok=True)
     os.makedirs(SHOTS, exist_ok=True)
@@ -102,13 +120,19 @@ def main():
     app = _app()
     app.v["folder"].set(out)
     app._pick_tpl("SV11")
-    app.v["arb_SV11_t"].set("10/20")
+    app.v["arb_SV11_t"].set("10/20/30")
+    app._nvme_sim_seq = "ok,ok,drop"
+    app.v["nvme_on"].set(True)
+    app._nvme_toggle()
+    _spin(app, 1.5)
     app.v["arb_SV11_off"].set("0.2s")
     _spin(app, 0.5)
     app.start_arb_capture(loops=1)
     _wait_cap(app)
     _grab(app, os.path.join(SHOTS, "ui_main.png"))
+    run_dir = app.cap.run_dir
     app._quit()
+    _report_shot(run_dir)
     # 4b. 只擷取 4 次（上電、下電交替）→ 各 rail Rise／Fall／Δt 整理表
     app = _app()
     app.v["folder"].set(out)

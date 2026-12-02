@@ -196,6 +196,9 @@ class WaveSaverUI(tk.Tk):
         self.btn_go.pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="⛔ N6705 安全中止", style="Stop.TButton", width=16, command=self.psu_abort).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="📷 存上下實圖", width=13, command=lambda: self.do_save()).pack(side="left", padx=(0, 6))
+        self.btn_html = ttk.Button(bar, text="📄 匯出 HTML", width=13, state="disabled", command=self.export_html)
+        self.btn_html.pack(side="left", padx=(0, 6))
+        self._last_run = ""
         self.lb_v = tk.Label(bar, text="已同步" if self.demo else "未連線", font=(self.fam, 15, "bold"),
                              fg=(PASS_C if self.demo else ERR_C)[0], bg=(PASS_C if self.demo else ERR_C)[1], width=8)
         self.lb_v.pack(side="right")
@@ -207,6 +210,8 @@ class WaveSaverUI(tk.Tk):
         Tip(self.btn_arb, "輔 arm → 主 arm → N6705 下載 ② 的 ARB → OUTP ON → *TRG → 等主觸發 → 讀 / 存；"
                           "Test ID 逐 case 一次 ARB、自訂 ARB 每次擷取跑一次。沒觸發 → 強制擷取存波形＋Auto scale（② 可關）")
         Tip(self.btn_go, "不動 N6705，兩台 arm 後等 DUT 上／下電觸發；次數在 ③")
+        Tip(self.btn_html, "每次擷取結束會自動在 run 資料夾產生「報告.html」（單一檔、圖內嵌）；"
+                           "這顆重產最近一次的報告並用瀏覽器打開")
         bar2 = ttk.Frame(self, padding=(10, 0, 10, 2))
         bar2.pack(fill="x")
         self.v_status = tk.StringVar(self, value="連線中…")
@@ -1419,6 +1424,8 @@ class WaveSaverUI(tk.Tk):
                     on = it[1]
                     self._psu_state = "run" if on else "idle"
                     self.v_psu_bar.set("N6705 輸出：" + ("ON " + "、".join(f"CH{c}" for c in on) if on else "全部 OFF"))
+                elif k == "html":
+                    self._on_html(it[1], it[2])
                 elif k == "nvme":
                     rows, note = it[1], it[2]
                     self.log(f"Linux NVMe rescan：{note}")
@@ -1452,6 +1459,7 @@ class WaveSaverUI(tk.Tk):
                     fmt={"png": True, "trc": self.v["fmt_trc"].get(), "csv": self.v["fmt_csv"].get(), "npz": self.v["fmt_npz"].get()},
                     legend=self._legend(), trig=trig, trig_text=self._trig_text(), nvme=self._nvme_cfg(),
                     force_on_miss=force, autoscale_on_miss=force, autoscale=self._autoscale_plan(), ref=self.v["ref"].get() or "VIN",
+                    timebase_text=f"{self.v['tdiv'].get()} s/div、Delay {self.v['delay'].get()} s", html=True,
                     units={m: {i + 1: "A" for i in range(NCH[m]) if NAMES[m][i] in UNIT_A} for m in NCH})
 
     def _autoscale_plan(self):
@@ -1612,6 +1620,9 @@ class WaveSaverUI(tk.Tk):
                 b.configure(state="normal")
             self.btn_stop.configure(state="disabled")
             self._sync_pill()
+            if d.get("dir") or (self.cap and self.cap.run_dir):
+                self._last_run = d.get("dir") or self.cap.run_dir
+                self.btn_html.configure(state="normal")
             if kind == "finished":
                 gaps = d.get("gaps") or []
                 self.v_prog.set(self._prog_text(d["n"], N, "完成") + (f"（斷線空檔 {len(gaps)} 次）" if gaps else ""))
@@ -1621,9 +1632,45 @@ class WaveSaverUI(tk.Tk):
                 else:
                     self.v_status.set(f"擷取完成 {d['n']}{'' if N <= 0 else f' / {N}'} 次 → {d['dir']}")
                 self.saved_txt.insert("end", f"■ 完成 {d['n']} 次 → {d['dir']}\n")
+                if d.get("report"):
+                    self.saved_txt.insert("end", f"📄 HTML 報告 → {d['report']}\n")
                 self.saved_txt.see("end")
             else:
                 self.v_status.set(f"✗ 擷取停止：{d.get('msg', '')}")
+
+    def export_html(self, open_it=True):
+        """📄 匯出 HTML：重產最近一次 run 的 報告.html（背景執行，圖多時要幾秒）→ 用瀏覽器打開"""
+        d = self._last_run
+        if not d or not os.path.isdir(d):
+            self.v_status.set("還沒有擷取過，沒有報告可以匯出")
+            return
+        self.btn_html.configure(state="disabled")
+        self.v_status.set("產生 HTML 報告中…")
+
+        def job():
+            try:
+                from . import report as RP
+                p = RP.build(d, log=self.log)
+                self.q_ui.put(("html", p, None))
+            except Exception as e:  # noqa: BLE001
+                self.q_ui.put(("html", "", f"{type(e).__name__}: {e}"))
+        self._html_open = open_it
+        threading.Thread(target=job, daemon=True).start()
+
+    def _on_html(self, path, err):
+        self.btn_html.configure(state="normal")
+        if err:
+            self.v_status.set(f"✗ HTML 報告失敗：{err}")
+            return
+        self.v_status.set(f"📄 HTML 報告 → {path}")
+        self.saved_txt.insert("end", f"📄 HTML 報告 → {path}\n")
+        self.saved_txt.see("end")
+        if getattr(self, "_html_open", True):
+            try:
+                import webbrowser
+                webbrowser.open("file:///" + path.replace("\\", "/").lstrip("/"))
+            except Exception:  # noqa: BLE001
+                pass
 
     # ------------------------------------------------------------------ 實圖即時更新 ＋ 連線心跳
     def _live_tick(self):

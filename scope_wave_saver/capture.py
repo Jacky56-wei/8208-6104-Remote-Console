@@ -21,6 +21,7 @@
   7a. 各 rail Rise／Fall time、Δt（對 VIN）＋ 跨次數平均 → rail_時序整理.csv（railstat.py；12-02 使用者要的整理表）
   7b. 上電後自動 NVMe rescan（選用，nvmecheck.py 背景執行）→ 判定寫入 summary.csv、info.json、nvme_check.log
   8. summary.csv 加一列（序號、時間、上電 / 下電、觸發方式、輔有沒有觸發、ARB、NVMe 認碟判定）
+  9. 全部結束 → 報告.html（report.py：測試資訊、儀器型號、中控電腦、結果總覽、Test ID 結果、Rail 時序整理、每次上下實圖）
 資料夾：<存到>\\<前綴>_<日期時間>_連續\\0001_210012\\0001_畫面_上下.png …、summary.csv 在 _連續 資料夾。
 """
 from __future__ import annotations
@@ -172,6 +173,12 @@ class Capture:
         self.run_dir = os.path.join(c["base"], "_".join(x for x in (c.get("prefix", ""), stamp) if x)
                                     + ("_連續" if n_tot != 1 else ""))
         os.makedirs(self.run_dir, exist_ok=True)
+        try:                                                      # 報告用：儀器型號、中控電腦、ARB、觸發
+            from . import report as RP
+            with open(os.path.join(self.run_dir, "run_info.json"), "w", encoding="utf-8") as f:
+                json.dump(RP.run_info(self), f, ensure_ascii=False, indent=1)
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ run_info.json 寫入失敗：{type(e).__name__}: {e}")
         self._nv = NV.AutoRescan(c.get("nvme"), run_dir_fn=lambda: self.run_dir, log=self.log, stop_evt=self.stop_evt)
         if self._nv.enabled:
             n = self._nv.n
@@ -232,7 +239,14 @@ class Capture:
             self.log(f"■ 擷取結束：完成 {self.done}{'' if n_tot <= 0 else f' / {n_tot}'} 次"
                      + (f"，斷線空檔 {len(self.gaps)} 次（共 {sum(g[1] for g in self.gaps):.1f} s）" if self.gaps else "")
                      + f" → {self.run_dir}")
-            self.emit("finished", {"n": self.done, "N": n_tot, "dir": self.run_dir, "gaps": list(self.gaps)})
+            rep = ""
+            if c.get("html", True):                               # 12-02 使用者：「最後 export html」
+                try:
+                    from . import report as RP
+                    rep = RP.build(self.run_dir, log=self.log)
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"⚠ HTML 報告產生失敗：{type(e).__name__}: {e}")
+            self.emit("finished", {"n": self.done, "N": n_tot, "dir": self.run_dir, "gaps": list(self.gaps), "report": rep})
 
     def _all_links(self):
         return list(self.links.values()) + ([self.psu] if self._arb_on() else [])

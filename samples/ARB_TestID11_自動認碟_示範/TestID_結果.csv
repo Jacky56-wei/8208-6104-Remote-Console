@@ -1,10 +1,10 @@
 ﻿序號,Test ID,Case,條件,Point,觸發,PC recognition,Notes,資料夾
-1,Test ID 11,1,t 10 ms,Immediate after ON (1),主觸發,PASS,,0001_175414
-2,Test ID 11,2,t 20 ms,Immediate after ON (2),主觸發,PASS,,0002_175418
-3,Test ID 11,3,t 30 ms,PLP IC Trickle pre-charge,主觸發,FAIL,掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）,0003_175422
-4,Test ID 11,4,t 40 ms,PLP IC Charge in boost switch mode (1),主觸發,PASS,,0004_175428
-5,Test ID 11,5,t 150 ms,PLP IC Charge in boost switch mode (2),主觸發,PASS,,0005_175431
-6,Test ID 11,6,t 250 ms,After PLP IC Charge VSTOR,主觸發,FAIL,掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）,0006_175435
+1,Test ID 11,1,t 10 ms,Immediate after ON (1),主觸發,PASS,,0001_180437
+2,Test ID 11,2,t 20 ms,Immediate after ON (2),主觸發,PASS,,0002_180440
+3,Test ID 11,3,t 30 ms,PLP IC Trickle pre-charge,主觸發,FAIL,掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）,0003_180444
+4,Test ID 11,4,t 40 ms,PLP IC Charge in boost switch mode (1),主觸發,PASS,,0004_180450
+5,Test ID 11,5,t 150 ms,PLP IC Charge in boost switch mode (2),主觸發,PASS,,0005_180454
+6,Test ID 11,6,t 250 ms,After PLP IC Charge VSTOR,主觸發,FAIL,掉盤：rescan 後沒有任何 /dev/nvme*（未認到碟）（模擬情境：drop）,0006_180458
 ,Test ID 11,7,t 127.18 s,Before CapTest,未執行,N/A,N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑,
 ,Test ID 11,8,t 127.185 s,"Before CapTest, during I2C communication",未執行,N/A,N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑,
 ,Test ID 11,9,t 127.5 s,During CapTest,未執行,N/A,N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑,

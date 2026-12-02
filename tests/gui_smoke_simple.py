@@ -109,6 +109,10 @@ class SimpleGuiTest(unittest.TestCase):
             self.assertEqual(rows[0][6], "參考")
             self.assertTrue(self._shown(a.tv_rail))
             self.assertTrue(os.path.isfile(os.path.join(a.cap.run_dir, "rail_時序整理.csv")))
+            # 結束自動匯出 HTML；工具列「📄 匯出 HTML」可按、看得到
+            self.assertTrue(os.path.isfile(os.path.join(a.cap.run_dir, "報告.html")))
+            self.assertEqual(str(a.btn_html.cget("state")), "normal")
+            self.assertTrue(self._shown(a.btn_html))
         finally:
             set_sim_window(-2, 8)
 

@@ -1,13 +1,25 @@
 # Dual Scope with Power Supply Remote（ScopeWaveSaver）v2.0
 
 雙示波器（主 WaveRunner 8208HD ＋ 輔 HDO6104B）＋ Keysight N6705 ARB ＋ Linux 自動認碟。
-**v2.0 簡化版只做三件事：控制 N6705 ARB、兩台示波器抓波形、自動認碟（NVMe rescan）**；每次擷取後再整理一張各 rail Rise／Fall time、Δt、平均的表。
+**v2.0 簡化版只做三件事：控制 N6705 ARB、兩台示波器抓波形、自動認碟（NVMe rescan）**；每次擷取後整理一張各 rail Rise／Fall time、Δt、平均的表，全部結束自動匯出 HTML 報告（All in Test 同版面）。
 
 > **📘 操作手冊（圖文版）：[docs/操作手冊.md](docs/操作手冊.md)　｜　[PDF](docs/操作手冊.pdf)**
 
 ![主畫面（示範模式，Test ID 11 跑完）](screenshots/ui_main.png)
 
 ## 更新紀錄
+
+## 0.010 結束自動匯出 HTML 報告（All in Test 同版面）（2026-12-02 使用者：「最後export html」「Follow all in test report 排版方式」「每次截取不用秀到html」）
+
+- 擷取全部結束（含 ■ 停止）→ run 資料夾自動產生 **`報告.html`**（單一檔）；工具列新增 **📄 匯出 HTML**（重產最近一次並用瀏覽器打開）。
+- 版面＝All in Test：**原樣呼叫** Autotest_tool 共用的 `u2core.htmlreport.write_summary`（＋`reportlayout` 摘要頁），不改它的格式、不另寫渲染器。新模組 `scope_wave_saver/report.py` 只負責準備內容：
+  - 報告表頭：受測裝置（最後一次認到的 NVMe 型號／序號／韌體／容量／Link）、陪測儀器（8208HD 主、6104B 輔、N6705＋ARB 通道）、Linux 測試主機、中控電腦（主機板／CPU／記憶體／OS）、Test ID 與開始／結束時間、模式（實機／DEMO）。
+  - 數字卡（存波形、主觸發、強制擷取、沒存波形、認盤 OK／異常）→ ARB 與擷取設定 → Test ID 結果表（PC recognition 判定標籤、可只看 FAIL）→ Rail 時序整理（平均（最小～最大））。
+  - 摘要頁關鍵量測：自動認碟、PC recognition、觸發次數、Rail 時序最慢／最大。總判定：認盤全 OK／PC recognition 全 PASS = PASS、有異常 = FAIL、都沒有 = N/A。
+  - **不放每一次擷取的段落與實圖**（使用者要求；波形與實圖在各序號資料夾）。
+- 開始擷取時寫 `run_info.json`（儀器 `*IDN?`、中控電腦資訊、ARB、觸發、時基），報告全部從 run 資料夾讀，事後可重產。
+- `ScopeWaveSaver.spec` 收進 `u2core.htmlreport` 等報告模組與 logo（`assets/ssstc_logo_28.png`）。
+- 測試：`tests` 83 passed（`test_custom_arb.py` 示範整段擷取後檢查 報告.html：All in Test 版面標記、報告表頭、陪測儀器、中控電腦、Rail 表、沒有每次擷取的實圖）＋ `gui_smoke_simple.py` 5 項（擷取後 📄 匯出 HTML 可按、看得到、報告有產生）。Chrome 無頭截圖確認摘要頁與附錄排版（`docs/img/10_HTML報告.png`）。**實機（真實 `*IDN?`、Windows 主機板／CPU 讀取）未驗證。**
 
 ## 0.009 Rail 時序整理表：各 rail Rise／Fall time、Δt、平均（2026-12-02 使用者：「再多一個表格整理：各rail rise/fall time/each rail delta time,mean」）
 
@@ -113,7 +125,11 @@
 | ④ 自動認碟 | Linux SSH：PCIe rescan → `nvme list`／link／SMART → OK／掉盤／降速／降寬；ARB 每個 case 後自動跑 |
 | 右欄 | 兩台 SCREEN_DUMP 上下接合（輔上主下）、**Rail 時序整理**（各 rail Rise／Fall time、Δt 對 VIN，本次＋平均）、擷取結果、NVMe 認碟表 |
 
+| HTML 報告 | 結束自動產生 `報告.html`（All in Test 同版面：摘要頁＋完整附錄；表頭、Test ID 結果、Rail 時序整理；不放每次擷取） |
+
 ![Rail 時序整理表](screenshots/ui_rail_table.png)
+
+![HTML 報告摘要頁](screenshots/report_html.png)
 
 ![自訂 ARB 設定頁（User Defined）＋ 自動認碟](screenshots/ui_arb_nvme.png)
 
@@ -161,6 +177,7 @@ flowchart TB
   CAP --> CMP
   CAP --> NVC --> NVH
   CAP --> RST["railstat.py　Rise／Fall／Δt 平均"]
+  CAP --> REP["report.py　報告.html"] -.-> U2
   LNK --> LEC
   LNK --> N67
   TPL -.-> U2
@@ -213,11 +230,13 @@ py -3 -m scope_wave_saver.gui --demo     REM 示範（模擬示波器＋N6705＋
 ├── summary.csv          序號、觸發時間、方向、觸發方式、輔觸發、檔案數、資料夾、備註、ARB 欄、NVMe 欄
 ├── TestID_結果.csv      Test ID：Case｜條件｜Point｜觸發｜PC recognition｜Notes
 ├── rail_時序整理.csv    各 rail Rise／Fall／Δt 上電／Δt 下電 的平均、最小、最大、次數（ms）
+├── 報告.html            HTML 報告（u2core.htmlreport 版面；結束自動產生）
+├── run_info.json        報告用：儀器型號、中控電腦、ARB、觸發
 ├── nvme_check.log       啟用自動認碟才有
 └── 0001_<時分秒>\        畫面_上下.png、兩台實圖、每通道 .trc／CSV（／NPZ）、info.json
 ```
 
-範例：`samples/ARB_TestID11_自動認碟_示範/`（示範模式；case 3、6 模擬掉盤）。
+範例：`samples/ARB_TestID11_自動認碟_示範/`（示範模式；case 3、6 模擬掉盤；含 `報告.html`、`rail_時序整理.csv`）。
 
 ## 測試
 
@@ -253,6 +272,7 @@ py -3 -m pytest tests/gui_smoke_simple.py
 │   ├── busname.py / pmeas.py          bus name 寫入；觸發通道解析（P 量測 UI 已拿掉）
 │   ├── sequencing.py / rails.py       上／下電方向、各 rail 10–90 % 與上／下電時間；通道名與標稱
 │   ├── railstat.py                    Rail 時序整理表：Rise／Fall time、Δt、平均（rail_時序整理.csv）
+│   ├── report.py                      HTML 報告內容（交給 u2core.htmlreport.write_summary 排版）、中控電腦資訊
 │   ├── nvmehost.py / nvmecheck.py     Linux SSH NVMe rescan；自動認碟判定
 │   ├── composite.py / demo_screens.py 兩台實圖上下接合；示範示意圖
 │   ├── foldui.py / tkfit.py / screenfit.py  收合版面；文字不截斷；LCD 自動縮放
@@ -277,7 +297,7 @@ py -3 -m pytest tests/gui_smoke_simple.py
 | 1 | 高 | 實機：自訂 ARB 下載 | N6705 實機確認各形狀（User Defined、Staircase、Pulse…）下載與輸出波形一致 | 未實機（只在模擬 N6705 驗證過） |
 | 2 | 高 | 實機：兩台擷取 | arm 順序、主觸發、輔跟隨、`FRTR` 強制擷取、SCREEN_DUMP 格線區（`composite.GRID_FRAC`） | 未實機 |
 | 3 | 高 | 實機：Linux 自動認碟 | `sudo -n` rescan、`nvme list`／`smart-log` 格式、link 字串、settle／逾時是否夠、先 remove 再 rescan | 未實機（只在模擬 Linux 驗證過） |
-| 4 | 中 | exe 重新打包 | `build.bat`，確認 paramiko、`u2core.arbview` 有收進去、自訂 ARB 頁可開 | 未打包 |
+| 4 | 中 | exe 重新打包 | `build.bat`，確認 paramiko、`u2core.arbview`、`u2core.htmlreport` 與 logo 有收進去，自訂 ARB 頁、HTML 報告可用 | 未打包 |
 | 5 | 中 | Windows 畫面 | 微軟正黑體字寬、最大化、125 %／150 % 顯示比例下 ② 自訂 ARB 頁排版 | 只在 Linux Xvfb 1920×1080 驗證過 |
 | 6 | 中 | 時基涵蓋 ARB 事件 | Test ID 3（最長 5 s ramp）、Test ID 12（3 s hold）、長的自訂 ARB 要調 T/div、Delay | 使用者確認 |
 | 7 | 低 | Test ID 11 case 7–10 | 需 DUT UART 下 CAP test，本工具不跑，結果表 N/A | 不做（用 All in Test tool） |
@@ -292,3 +312,4 @@ py -3 -m pytest tests/gui_smoke_simple.py
 | 實圖／波形 | `u2core/scope8208.py`（`SCREEN_DUMP`）、`u2tools/timing/scope_hdo.py`（`Cn:WAVEFORM? ALL`） |
 | 主從觸發 | `u2core/scope2.py`（`AUXILIARY_OUTPUT TRIGGER_OUT`、`EX10`） |
 | Auto scale／對時 | `u2core/scopescale.py`、`u2core/timesync.py`／`scopeext.py` |
+| HTML 報告版面 | `u2core/htmlreport.py`（`write_summary`）、`u2core/reportlayout.py`（原樣呼叫，不改） |

@@ -125,6 +125,15 @@ class CustomCaptureTest(unittest.TestCase):
         self.assertEqual(info["nvme"]["result"], "OK")
         # 各 rail Rise／Fall／Δt 整理表
         self.assertTrue(os.path.isfile(os.path.join(cap.run_dir, "rail_時序整理.csv")))
+        # 結束自動匯出 HTML（All in Test 同版面：u2core.htmlreport.write_summary；不放每一次擷取）
+        rep = os.path.join(cap.run_dir, "報告.html")
+        self.assertTrue(os.path.isfile(rep), logs[-5:])
+        doc = open(rep, encoding="utf-8").read()
+        for want in ("data-allintest-layout", "報告表頭", "陪測儀器", "中控電腦", "Rail 時序整理", "自動認碟", "N6705"):
+            self.assertIn(want, doc)
+        self.assertEqual(doc.count("<figure class='shot'"), 0)                     # 每次擷取的實圖不放
+        self.assertEqual(doc.count("<details class='case'"), 0)
+        self.assertTrue(os.path.isfile(os.path.join(cap.run_dir, "run_info.json")))
 
 
 class WriteTriggerTest(unittest.TestCase):
