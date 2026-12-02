@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""雙示波器波形工具（示範模式 = 模擬示波器跑完整流程；--real 接實機，尚未實機測試）
+"""雙示波器波形工具（預設接實機 USB VISA；--demo = 示範模式，模擬示波器跑完整流程）
 
 版型照 All in Test tool《UI設計風格說明.md》：u2core.theme.apply、工具列 ▶/■ + action_row、狀態列、
 UnifiedBody（左：① 儀器連線 + ②③… 設定卡片；右：執行監看）。
@@ -9,7 +9,8 @@ DUT 規格（U.2／M.2＋機種／電源設計表＋總判定）放在最上方�
 「合一張」可與實圖同時展開：用讀回的波形資料在 PC 重畫。存檔一律存上下實圖。
 連續擷取（capture.py）、上電時序（sequencing.py）、USB 自動重連（link.py）。
 
-    U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui --demo
+    U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui            ← 接實機（預設）
+    U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui --demo     ← 示範（模擬示波器）
 """
 from __future__ import annotations
 
@@ -2916,7 +2917,10 @@ class WaveSaverUI(tk.Tk):
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser()
-    ap.add_argument("--real", action="store_true", help="接實機（USB VISA）；預設 = 示範模式（模擬示波器）")
+    # 12-02 使用者：「8208 6104 連線控制問題」→ 原本預設是示範模式，直接開 exe／run.bat 都只連模擬示波器，
+    #   實機完全沒收到指令（紀錄全是「模擬示波器」、8208 時鐘沒對、bus name 沒寫）。改成預設接實機，--demo 才模擬。
+    ap.add_argument("--demo", action="store_true", help="示範模式（模擬示波器 ＋ 模擬 N6705，不碰實機）")
+    ap.add_argument("--real", action="store_true", help="（舊參數，現在預設就是接實機）")
     ap.add_argument("--view", default="stack", choices=("stack", "merge", "seq"), help="開在哪個右欄子視窗")
     ap.add_argument("--save-to", default="", help="（測試）照目前顯示存檔到此資料夾")
     ap.add_argument("--scroll", type=float, default=0.0, help="左欄捲到（0–1）")
@@ -2951,7 +2955,7 @@ def main(argv=None):
     layout = a.layout or ("-" if a.shot else "")
     from . import screenfit as _SF                       # 11-30：建視窗前宣告 DPI aware → 偵測到的是 LCD 實際像素
     _SF.dpi_aware()
-    app = WaveSaverUI(demo=not a.real, layout=layout)
+    app = WaveSaverUI(demo=bool(a.demo) and not a.real, layout=layout)
     if a.folder:
         app.v["folder"].set(a.folder)
     if a.arb_ch is not None:

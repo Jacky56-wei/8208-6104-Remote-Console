@@ -25,12 +25,19 @@ class N6705:
         self.inst, self.idn = None, ""
 
     def open(self):
-        import pyvisa
+        from . import visa as VI
+        rm = VI.rm()
         try:
-            rm = pyvisa.ResourceManager()
-        except Exception:  # noqa: BLE001
-            rm = pyvisa.ResourceManager("@py")
-        inst = rm.open_resource(self.addr)
+            inst = rm.open_resource(self.addr)
+        except Exception as e:  # noqa: BLE001
+            if not VI.is_not_found(e):
+                raise
+            got = VI.find(("0x2A8D", "0x0957"), lambda idn: "N67" in idn.upper(),        # 12-02：位址對不上 → 依 *IDN? 找
+                          log=lambda t: self.log(f"[N6705] {self.addr} 找不到，{t}"))
+            if not got:
+                raise ConnectionError(f"USB 上找不到 N6705（{self.addr}）：確認電源開機、USB 線") from e
+            self.addr = got
+            inst = rm.open_resource(self.addr)
         inst.timeout = self.timeout_ms
         inst.read_termination = inst.write_termination = "\n"
         self.inst = inst
