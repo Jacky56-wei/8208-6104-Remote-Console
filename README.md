@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.015 開始前先認碟（2026-12-02 使用者：「每個test case跑前後都會認碟pass，再跑下個test case?」「開始前先認碟」）
+
+- ④「認到 NVMe 才跑下一個 case」改成「**開始前、每個 case 後都要認到 NVMe 才跑**」：按 ⚡ ARB＋擷取 後先 rescan，認到（OK）才跑第一個 case；沒認到照同樣規則一直 rescan，超過「最多等」→ **不開始**（N6705 不下載 ARB、輸出不動），狀態列顯示「開始前認不到 NVMe → 沒有開始」。開始前的結果存 `nvme_開始前.json`，也當 link 基準。之後每個 case 跑完照舊認到才跑下一個。
+- 程式：`capture._nvme_precheck`（cfg `nvme.pre`，GUI 跟著「認到才跑」勾選）、`_nvme_gate(pre=True)`。
+- 測試：`test_nvme_gate.py` 新增 2 項（開始前第一次掉盤 → 再 rescan 認到才跑 case 1、2；開始前一直認不到 → 一個 case 都沒跑、N6705 沒下載）。`tests` 98 passed、`gui_smoke_simple.py` 8 passed。**實機未驗證。**
+
 ## 0.014 每個 case 的 ARB 匯出／編輯／匯入；④ 碟機資訊＋作業系統；CH 按鈕帶模組型號；拿掉擷取結果卡（2026-12-02 使用者：「每個test case arb 可匯出編輯跟匯入」「認碟後，碟機資訊show 在空白地方」「這個可以刪了」「不用在ui show」「CH1/Ch2/CH3/Ch4 那個輸出，模組名也要有」「作業系統資訊也要show」）
 
 - **② case 表 ARB 匯出／編輯／匯入**：新按鈕「⇩ 匯出 CSV…」（每個 case 一個 N6705 CSV：`TestID11_Case01.csv`…）、「⇧ 匯入 CSV…」（可多選，用檔名的 Case 編號對回去；沒有編號 → 套到點選的那列）、「還原全部」；**雙擊一列**開對話框（u2core `ArbPanel`）直接編輯那個 case。表格多一欄「ARB」（Test ID 定義／✎ 已編輯，黃底）。匯入與編輯都過 `arbmodule.validate`。編輯內容存在 settings.json（`case_ovr`），跑 ARB 時 `arbtpl.build` 套用覆寫，`info.json` 註明 `edited`。新函式 `arbtpl.case_override`、`case_csv_name`、`case_no_from_name`；`case_rows` 多回傳「已編輯」。
