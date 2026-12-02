@@ -189,6 +189,7 @@ class Capture:
         self.log(f"▶ 開始擷取：{'一直到 ■ 停止' if n_tot <= 0 else f'{n_tot} 次'} → {self.run_dir}")
         seq = 1
         try:
+            self._nvme_precheck(n_tot)
             while not self.stop_evt.is_set() and (n_tot <= 0 or seq <= n_tot):
                 self._wait_links(seq, n_tot)
                 if self.stop_evt.is_set():
@@ -433,7 +434,7 @@ class Capture:
         if self._nv.kick(seq, phase, delay_s):
             self.log(f"Linux 自動 rescan（第 {seq} 次，{phase}）：{delay_s:.1f} s 後在背景開始")
 
-    def _nvme_gate(self, seq, res, prog=None):
+    def _nvme_gate(self, seq, res, prog=None, pre=False):
         """2026-12-02 使用者：「每個 test case loop 認到 NVMe 後再跑下個 test case loop 一直重複」→
         勾「認到才跑下一個」：這次判定不是 OK（掉盤／降速…）就一直 rescan，直到認到（OK）才回去跑下一個 case；
         超過「最多等」秒數還認不到 → 停止擷取（波形與檔案保留，N6705 輸出維持不關），結果記最後一次。"""
@@ -463,12 +464,45 @@ class Capture:
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1)}
             self.log(f"✓ 第 {seq} 次：再 rescan {k} 次（{waited:.0f} s）認到 NVMe → 繼續下一個 case")
         elif not self.stop_evt.is_set():
-            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → 停止）").strip()
+            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → "
+                             + ("不開始）" if pre else "停止）")).strip()
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1), "timeout": True}
-            self._hold_output = True
-            self.log(f"■ 第 {seq} 次：等 {waited:.0f} s 仍認不到 NVMe → 停止擷取（波形與檔案已保留；N6705 輸出維持不關）")
-            self.emit("nvme_drop", {"seq": seq, "nvme": res})
+            self._hold_output = True                       # 開始前沒認到：N6705 也不關輸出（沒下載 ARB）
+            if pre:
+                self.log(f"■ 開始前：等 {waited:.0f} s 仍認不到 NVMe → 不開始（N6705 沒下載 ARB、輸出不動）")
+            else:
+                self.log(f"■ 第 {seq} 次：等 {waited:.0f} s 仍認不到 NVMe → 停止擷取（波形與檔案已保留；N6705 輸出維持不關）")
+            self.emit("nvme_drop", {"seq": seq, "nvme": res, "pre": pre})
             self.stop_evt.set()
+        return res
+
+    def _nvme_precheck(self, n_tot=0):
+        """2026-12-02 使用者：「每個 test case 跑前後都會認碟 PASS，再跑下個 test case?」→「開始前先認碟」。
+        ARB＋勾「認到才跑」：第一個 case 跑之前先 rescan 一次；認到（OK）才開始，沒認到照同樣規則一直 rescan，
+        超過「最多等」→ 不開始（N6705 不下載 ARB、不動輸出）。結果寫 nvme_開始前.json，當 link 基準。"""
+        cfg = self.cfg.get("nvme") or {}
+        if self._nv is None or not self._nv.enabled or not cfg.get("gate") or not cfg.get("pre", True) \
+                or not self._arb_on() or self.stop_evt.is_set():
+            return None
+        prog = lambda st, **kw: self.emit("progress", dict({"n": 0, "N": n_tot, "seq": 0, "state": st}, **kw))  # noqa: E731
+        prog("nvme", msg="開始前先認碟（rescan）")
+        self.log("開始前先認碟：rescan → 認到 NVMe 才跑第一個 case")
+        self._nv.kick(0, "開始前", 0.0)
+        res = self._nv.wait(0)
+        if res is None:
+            if not self.stop_evt.is_set():
+                res = {"result": NV.ERR, "found": 0, "detail": "開始前認碟沒有結果"}
+        res = self._nvme_gate(0, res, prog, pre=True)
+        if res is not None:
+            res["pre"] = True
+            try:
+                with open(os.path.join(self.run_dir, "nvme_開始前.json"), "w", encoding="utf-8") as f:
+                    json.dump(res, f, ensure_ascii=False, indent=1, default=str)
+            except OSError:
+                pass
+            if res.get("result") == NV.OK:
+                self.log(f"✓ 開始前認碟 OK：找到 {res.get('found', 0)} 顆　link {res.get('link') or '—'} → 開始跑 case")
+            self.emit("nvme_pre", {"nvme": res})
         return res
 
     def _nvme_collect(self, seq, prog=None):

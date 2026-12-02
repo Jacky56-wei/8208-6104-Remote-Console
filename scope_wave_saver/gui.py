@@ -1252,9 +1252,10 @@ class WaveSaverUI(tk.Tk):
             ttk.Label(r1, text=unit).pack(side="left")
         rg = ttk.Frame(nl)
         rg.pack(fill="x", pady=(4, 0))
-        cg = ttk.Checkbutton(rg, text="認到 NVMe 才跑下一個 case", variable=self._bv("nvme_gate", True))
+        cg = ttk.Checkbutton(rg, text="開始前、每個 case 後都要認到 NVMe 才跑", variable=self._bv("nvme_gate", True))
         cg.pack(side="left")
-        self.Tip(cg, "每個 case 跑完：沒認到（掉盤／降速…）就一直 rescan，認到才跑下一個 case；"
+        self.Tip(cg, "按 ⚡ ARB＋擷取 後先 rescan，認到才跑第一個 case（認不到 → 不開始，N6705 不動）；"
+                     "每個 case 跑完：沒認到（掉盤／降速…）就一直 rescan，認到才跑下一個 case；"
                      "超過「最多等」還認不到 → 停止（波形保留、N6705 輸出不關，留現場）")
         ttk.Label(rg, text="　最多等").pack(side="left")
         ttk.Entry(rg, textvariable=self._sv("nvme_gate_s", "120"), width=5).pack(side="left", padx=2)
@@ -1585,6 +1586,7 @@ class WaveSaverUI(tk.Tk):
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
                 "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
+                "pre": bool(self.v["nvme_gate"].get()),     # 12-02：開始前也先認碟
                 "fail_rate": getattr(self, "_nvme_fail_rate", 0.0), "sim_seq": getattr(self, "_nvme_sim_seq", "")}
 
     # ------------------------------------------------------------------ 右欄：兩台實圖 ＋ 擷取結果
@@ -2072,8 +2074,13 @@ class WaveSaverUI(tk.Tk):
             self.log(f"[{d['model']}] 強制擷取後 Auto scale 讀回：" + "、".join(
                 f"C{r['ch']} {r['vdiv']:g}/div" for r in d.get("rows") or [] if r.get("vdiv") is not None))
         elif kind == "nvme_drop":
-            self._drop_seq = d["seq"]
-            self.v_status.set(f"■ 掉盤，已停止擷取（第 {d['seq']} 次）— 波形已保留；N6705 輸出未關")
+            self._drop_seq = "開始前" if d.get("pre") else d["seq"]
+            if d.get("pre"):
+                self.v_status.set("■ 開始前認不到 NVMe → 沒有開始（N6705 沒下載 ARB、輸出不動）")
+            else:
+                self.v_status.set(f"■ 掉盤，已停止擷取（第 {d['seq']} 次）— 波形已保留；N6705 輸出未關")
+            self._nvme_fill(d["nvme"])
+        elif kind == "nvme_pre":
             self._nvme_fill(d["nvme"])
         elif kind in ("finished", "error"):
             self._set_trig("ERROR" if kind == "error" else "idle", "錯誤停止" if kind == "error" else "待命")
@@ -2090,7 +2097,10 @@ class WaveSaverUI(tk.Tk):
             if kind == "finished":
                 gaps = d.get("gaps") or []
                 self.v_prog.set(self._prog_text(d["n"], N, "完成") + (f"（斷線空檔 {len(gaps)} 次）" if gaps else ""))
-                if getattr(self, "_drop_seq", None):
+                if getattr(self, "_drop_seq", None) == "開始前":
+                    self.v_status.set(f"■ 開始前認不到 NVMe → 沒有開始（N6705 沒下載 ARB、輸出不動）→ {d['dir']}")
+                    self._drop_seq = None
+                elif getattr(self, "_drop_seq", None):
                     self.v_status.set(f"■ 掉盤停止：第 {self._drop_seq} 次掉盤，共完成 {d['n']} 次 → {d['dir']}")
                     self._drop_seq = None
                 else:
