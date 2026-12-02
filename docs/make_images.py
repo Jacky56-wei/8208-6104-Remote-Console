@@ -124,7 +124,7 @@ def main():
     app.v["arb_SV11_t"].set("10/20/30")
     _spin(app, 0.6)
     w = app._case_edit(1)                             # 雙擊 case 2 → 編輯這個 case 的 ARB
-    w.geometry("1100x720+100+60")
+    pass                                              # 對話框自己的大小（1400×960）
     _spin(app, 1.0)
     _grab(app, os.path.join(IMG, "11_case_ARB編輯.png"), w)
     w.destroy()

@@ -374,6 +374,7 @@ class WaveSaverUI(tk.Tk):
         w = tk.Toplevel(self)
         w.title("儀器位址")
         w.transient(self)
+        w.geometry(f"{min(1400, self.winfo_screenwidth() - 80)}x{min(960, self.winfo_screenheight() - 80)}+40+20")
         self._conn_win = w
         for m, title in ((MASTER_DEF, TITLE_M[MASTER_DEF]), (SLAVE_DEF, TITLE_M[SLAVE_DEF]),
                          ("N6705", "Keysight N6705（ARB 電源）")):
@@ -660,7 +661,7 @@ class WaveSaverUI(tk.Tk):
             [(k, f"{en.split(' (')[0]} {zh.split('（')[0]}", k) for k, en, zh in AM.SHAPES if k != "NONE"]
         self.arb_panel = AM.ArbPanel(self.arb_custom, cfg=cfg, on_change=self._custom_changed, on_apply=None,
                                      preview_height=2.0, title="自訂 ARB", tiles=tiles,
-                                     tiles_title="Arb 形狀（N6705 前面板 Arb Selection 全部）")
+                                     tiles_title="Arb 形狀（N6705 前面板 Arb Selection 全部）", layout="narrow")
         self.arb_panel.pack(fill="x")
 
     def _custom_changed(self, cfg):
@@ -905,9 +906,13 @@ class WaveSaverUI(tk.Tk):
         bar.pack(side="bottom", fill="x")                 # side=bottom 先 pack，才不會被面板擠掉
         ttk.Label(w, text=f"Case {row[1]}：{row[2]}" + (f"｜{row[3]}" if row[3] else ""), style="Trig.TLabel",
                   padding=(10, 8, 10, 0)).pack(side="top", anchor="w")
-        pan = AM.ArbPanel(w, cfg=cfg, on_change=None, on_apply=None, preview_height=2.2,
-                          title=f"Case {row[1]} ARB")
+        pan = AM.ArbPanel(w, cfg=cfg, on_change=None, on_apply=None, preview_height=2.0,
+                          title=f"Case {row[1]} ARB", layout="narrow")   # 預覽放下面、整寬：資訊列字才放得下
         pan.pack(side="top", fill="both", expand=True, padx=10)
+        try:                                              # Test ID 的點表「備註」（例「ON t · Immediate after ON (1)」）要放得下
+            pan.tree.column("note", width=240, minwidth=160)
+        except (AttributeError, tk.TclError):
+            pass
 
         def apply():
             try:
@@ -1403,8 +1408,9 @@ class WaveSaverUI(tk.Tk):
         pf = self._right_card("nvme", "NVMe 認碟", default_open=True, weight=1.0)
         self.v_nvme_line = tk.StringVar(self, value="尚未 rescan")
         self.lb_nvme_line = tk.Label(pf, textvariable=self.v_nvme_line, font=(self.fam, 10, "bold"), fg="#24292f",
-                                     bg="#FFFFFF", anchor="w", padx=6, pady=2)
+                                     bg="#FFFFFF", anchor="w", justify="left", padx=6, pady=2)
         self.lb_nvme_line.pack(fill="x")
+        TF.autowrap(self.lb_nvme_line, pad=30)               # 一行放不下就換行（不切字）
         tbox, tv = TF.scrolled(pf, columns=NH.COLS, show="headings", height=4)
         for c in NH.COLS:
             tv.heading(c, text=NH.COL_ZH[c])
@@ -1581,12 +1587,14 @@ class WaveSaverUI(tk.Tk):
             except Exception:  # noqa: BLE001
                 pass
         return {"on": True, "sim": bool(self.demo), "agent": self.pclink, "host": host, "wait_s": wait,
-                "auto": bool(self.v["nvme_auto"].get()), "settle_s": self.v["nvme_settle"].get(),
+                # 勾「認到才跑」就一定要 rescan（不然沒勾「自動 rescan 判定」時認碟關卡會整個被跳過）
+                "auto": bool(self.v["nvme_auto"].get() or self.v["nvme_gate"].get()), "settle_s": self.v["nvme_settle"].get(),
                 "timeout_s": self.v["nvme_timeout"].get(), "retries": self.v["nvme_retries"].get(),
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
                 "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
                 "pre": bool(self.v["nvme_gate"].get()),     # 12-02：開始前也先認碟
+                "host_os": dict(getattr(self, "_host_os", None) or {}),   # 報告「測試主機」段：作業系統等
                 "fail_rate": getattr(self, "_nvme_fail_rate", 0.0), "sim_seq": getattr(self, "_nvme_sim_seq", "")}
 
     # ------------------------------------------------------------------ 右欄：兩台實圖 ＋ 擷取結果
@@ -1622,7 +1630,9 @@ class WaveSaverUI(tk.Tk):
         ttk.Label(tb, text="　更新").pack(side="left")
         ttk.Combobox(tb, textvariable=self._sv("shot_every", "1 s"), values=["手動", "0.5 s", "1 s", "2 s", "5 s"],
                      state="readonly", width=6).pack(side="left", padx=2)
-        ttk.Checkbutton(tb, text="即時更新（擷取中自動暫停）", variable=self._bv("live", True)).pack(side="left", padx=6)
+        cb_live = ttk.Checkbutton(tb, text="即時更新", variable=self._bv("live", True))
+        cb_live.pack(side="left", padx=6)
+        self.Tip(cb_live, "📷 實機畫面每隔「更新」秒讀一次兩台 SCREEN_DUMP；擷取中自動暫停")
         from .waveview import WaveView
         self.wave = WaveView(rf, fam=self.fam, tip=self.Tip)
         self.shot_box = ttk.Frame(rf)
@@ -1661,7 +1671,9 @@ class WaveSaverUI(tk.Tk):
         cb.pack(side="left", padx=4)
         self.Tip(cb, "Δt = 該 rail 上／下電時間（高門檻穿越；RSTn／BUSPG 用邏輯門檻）− 參考 rail。改了下一次開始擷取生效")
         self.v_rail_note = tk.StringVar(self, value="電壓 V、時間 ms；每組「本次｜平均」；Rise／Fall = 10 % ↔ 90 %；擷取後更新")
-        ttk.Label(tb, textvariable=self.v_rail_note, style="U.Muted.TLabel").pack(side="left", padx=8)
+        lb_rn = ttk.Label(tb, textvariable=self.v_rail_note, style="U.Muted.TLabel", justify="left")
+        lb_rn.pack(side="left", padx=8)
+        TF.autowrap(lb_rn, pad=16, siblings=True)           # 右欄窄（非 1920 寬）時換行，不切字
         tbox, tv = TF.scrolled(f, columns=RS.COLS, show="headings", height=8)
         for c, h in zip(RS.COLS, RS.HEAD):
             tv.heading(c, text=h)
