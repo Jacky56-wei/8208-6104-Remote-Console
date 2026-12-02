@@ -2,11 +2,12 @@
 """HTML 報告：版面跟 All in Test tool 一樣（原樣呼叫 Autotest_tool 共用的 u2core.htmlreport.write_summary，
 不改它的格式、不另寫渲染器）。
 
-2026-12-02 使用者：「最後 export html」「Follow all in test report 排版方式」「每次截取不用秀到 html」
+2026-12-02 使用者：「最後 export html」「Follow all in test report 排版方式」「波形和實圖要放進 HTML，且 ARB CASE 也要有單一張波形」
 → 每次擷取結束自動在 run 資料夾產生 `報告.html`（單一檔），工具列「📄 匯出 HTML」可重產。內容：
   報告表頭（受測裝置 NVMe／陪測儀器 8208HD、6104B、N6705／Linux 測試主機／中控電腦主機板、CPU、記憶體、OS／
-  Test ID、時間）→ 數字卡（存波形、主觸發、強制擷取、認盤）→ ARB 與擷取設定 → Test ID 結果表 → Rail 時序整理表。
-  不放每一次擷取的段落與實圖（波形與實圖在各序號資料夾）。
+  Test ID、時間）→ 數字卡（存波形、主觸發、強制擷取、認盤）→ ARB 與擷取設定 → Test ID 結果表 → Rail 時序整理表
+  → 每一次擷取（ARB case）：明細＋兩台實圖＋這個 case 的 ARB 波形＋各通道波形＋原始檔連結。
+  （同日先說「每次截取不用秀到 html」，後來改成「波形和實圖要放進 HTML，且 ARB CASE 也要有單一張波形」）
 資料全部從 run 資料夾讀：run_info.json、summary.csv、TestID_結果.csv、rail_時序整理.csv、各次 info.json。
 """
 from __future__ import annotations
@@ -140,9 +141,57 @@ def _header(info, caps, end):
             ("測試資訊（Test ID / 時間 / 版本）", rows), ("測試說明", guide)]
 
 
+def _uniq_join(parts):
+    """「Case 1」「Case 1 t 10 ms」「t 10 ms」→「Case 1 t 10 ms」（後面的字已被前面包含就不重複）"""
+    out = ""
+    for p_ in (str(x).strip() for x in parts if x):
+        if p_ and p_ not in out:
+            out = p_ if (out and out in p_) or not out else f"{out} {p_}"
+    return out
+
+
+def _cases(run_dir, caps, s_rows, col, t_rows):
+    """每一次擷取（= 每個 ARB case）一段：判定、明細、實圖（兩台上下）、ARB 波形、各通道波形、原始檔連結。
+    2026-12-02 使用者：「波形和實圖要放進 HTML，且 ARB CASE 也要有單一張波形」（取代同日「每次截取不用秀到 html」）"""
+    pcr = {r[0]: r[6] for r in t_rows if len(r) > 6}                      # 序號 → PC recognition
+    out = []
+    for js in caps:
+        seq = js.get("seq")
+        folder = next((d for d in glob.glob(os.path.join(run_dir, f"{int(seq):04d}_*")) if os.path.isdir(d)), None) \
+            if seq is not None else None
+        if not folder:
+            continue
+        pre = f"{int(seq):04d}_"
+        row = next((r for r in s_rows if col(r, "序號") == str(seq)), [])
+        ch = ((js.get("arb") or {}).get("channels") or [{}])[0]
+        nv = js.get("nvme") or {}
+        v = pcr.get(str(seq), "")
+        if v not in ("PASS", "FAIL"):
+            v = ("PASS" if nv.get("result") == "OK" else "FAIL") if nv.get("result") else ""
+        case = _uniq_join((f"Case {ch['case']}" if ch.get("case") else "", ch.get("case_label", ""), ch.get("sweep", "")))
+        title = f"#{seq}　" + (f"{ch.get('template_name', '')}　{case}" if ch else "只擷取") + \
+            (f"　{col(row, '方向')}" if col(row, "方向") else "")
+        kvs = [("觸發時間", str(js.get("time", "")).replace("T", " ")), ("觸發方式", col(row, "觸發方式")),
+               ("輔觸發", "Y" if js.get("slave_triggered") else "N"), ("方向", col(row, "方向")),
+               ("ARB", " ".join(str(x) for x in (f"CH{ch.get('ch')}" if ch.get("ch") else "", ch.get("template_name", ""), case,
+                                                f"{ch['duration_s'] * 1e3:.1f} ms" if ch.get("duration_s") else "") if x)),
+               ("NVMe", " ".join(str(x) for x in (nv.get("result", ""), f"找到 {nv['found']} 顆" if "found" in nv else "",
+                                                 nv.get("link") or "", nv.get("detail") or "") if x)),
+               ("備註", js.get("gap_before", "")), ("資料夾", os.path.basename(folder))]
+        img = os.path.join(folder, f"{pre}畫面_上下.png")
+        extra = [(cap_, os.path.join(folder, f"{pre}{fn}")) for cap_, fn in (("ARB 波形（這個 case）", "ARB波形.png"),
+                                                                           ("各通道波形（PC 繪圖）", "波形.png"))
+                 if os.path.isfile(os.path.join(folder, f"{pre}{fn}"))]
+        links = [(os.path.basename(p_).replace(pre, ""), p_) for p_ in sorted(glob.glob(os.path.join(folder, f"{pre}*.csv")))
+                 + sorted(glob.glob(os.path.join(folder, f"{pre}*.trc")))]
+        out.append({"title": title, "verdict": v, "kvs": kvs, "image": img if os.path.isfile(img) else None,
+                    "caption": f"兩台實圖（輔 6104B 上／主 8208HD 下）· #{seq}", "extra_images": extra, "links": links})
+    return out
+
+
 def build(run_dir, out=None, log=None):
     """run 資料夾 → 報告.html（回傳路徑）。版面用 All in Test 共用的 u2core.htmlreport.write_summary（原樣呼叫，不改格式）。
-    2026-12-02 使用者：「每次截取不用秀到 html」→ 不放每一次擷取的段落／實圖，只放表頭、數字卡、Test ID 結果、Rail 時序整理。"""
+    每一次擷取（ARB case）一段：實圖、ARB 波形、各通道波形（12-02 使用者後來要求放進來）。"""
     from u2core import htmlreport as HR
     out = out or os.path.join(run_dir, REPORT_NAME)
     info = {}
@@ -237,9 +286,10 @@ def build(run_dir, out=None, log=None):
     sp = os.path.join(run_dir, "summary.csv")
     end = _dt.datetime.fromtimestamp(os.path.getmtime(sp)).strftime("%Y-%m-%d %H:%M:%S") if os.path.isfile(sp) else ""
     title = (f"Test ID {info['test_id']} · " if info.get("test_id") else "") + "雙示波器 ＋ N6705 波形擷取"
+    cases = _cases(run_dir, caps, s_rows, col, t_rows)
     HR.write_summary(out, title, page="Dual Scope ＋ N6705", subtitle=arb.get("name") or "只擷取", verdict=verdict,
                      cards=cards, sections=sections, tables=tables, notes=[r_note] if r_note else [],
-                     header=_header(info, caps, end), embed=True, cases=(), key_points=kp)
+                     header=_header(info, caps, end), embed=True, cases=cases, key_points=kp)
     if log:
         log(f"📄 HTML 報告 → {out}")
     return out

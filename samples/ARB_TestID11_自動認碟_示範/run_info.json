@@ -1,5 +1,5 @@
 {
- "start": "2026-12-02 18:04:34",
+ "start": "2026-12-02 20:01:32",
  "demo": true,
  "trig": "觸發：主 C8 NEG 0.9 V → Aux Out → 輔 EXT",
  "timebase": "0.001 s/div、Delay -0.003 s",
@@ -7,7 +7,7 @@
  "count": 6,
  "arb": {
   "name": "Test ID 11 · Instant ON/OFF",
-  "channel": "CH3 VIN 12V",
+  "channel": "CH3 CH3",
   "params": "vin=12　t=10/20/30/40/150/250　off=2s",
   "cases": 6,
   "end": "輸出 OFF"
@@ -25,8 +25,8 @@
   "OS": "Linux-6.18.44-fc-v1098-x86_64-with-glibc2.39"
  },
  "nvme_host": {
-  "主機": "10.0.0.50",
-  "帳號": "root",
+  "主機": "模擬測試主機",
+  "帳號": "",
   "自動 rescan": "開",
   "預期 link": "以第一次 OK 為基準"
  }

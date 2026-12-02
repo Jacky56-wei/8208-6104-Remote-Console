@@ -8,7 +8,8 @@
   4. 等主觸發：每 15 ms INR? bit0（每第 10 次改問 TRIG_MODE? = STOP）
   5. 主觸發後等輔（≤ SLAVE_WAIT_S）→ 兩台 WaitUntilIdle → 才讀
   6. 讀：兩台 SCREEN_DUMP、開啟通道 Cn:WAVEFORM? ALL
-  7. 存：<序號>_畫面_上下.png（上下無縫）、兩台原始實圖、.trc / CSV / NPZ、info.json
+  7. 存：<序號>_畫面_上下.png（上下無縫）、兩台原始實圖、.trc / CSV / NPZ、info.json、
+     <序號>_波形.png（各通道，PC 畫）、<序號>_ARB波形.png（這個 ARB case；報告用）
      （2026-12-02 使用者：「控制 ARB 加兩台示波器波形抓取」「多一個自動認碟功能」→ 拿掉 P 量測、時序、突波雜訊、規格判比）
   ARB（N6705，cfg["arb"]）：兩台 arm 完 → 下載各通道 ARB（每次擷取用掃描的下一個值）→ OUTP ON → INIT:TRAN → *TRG
      → 等主觸發（逾時 = ARB 長度 + 1 s；沒觸發 = DUT 沒掉電 / 觸發條件沒成立）
@@ -279,11 +280,13 @@ class Capture:
         from u2core import arbmodule as AM
         a = self.cfg["arb"]
         info, dur, txt = {"sweep_mode": a.get("sweep_mode", "each"), "channels": []}, 0.0, []
+        self._arb_cfgs = []                                  # 這次的 ARB（報告的「ARB 波形」單張圖）
         for x in a["chans"]:
             ns = T.n_sweep(x["tpl"], x["p"])
             idx = ((seq - 1) % ns) if a.get("sweep_mode", "each") == "each" else None
             cfg = T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
             cmds = self.psu.call(lambda d, cfg=cfg, lb=x.get("label", ""): N.download(d, cfg, lb))
+            self._arb_cfgs.append((x, cfg))
             d_s = float(AM.duration(cfg) or 0.0)
             dur = max(dur, d_s)
             de = T.describe(x["tpl"], x["p"], idx)
@@ -537,6 +540,25 @@ class Capture:
                     p = os.path.join(folder, f"{pre}{role}_{m}.npz")
                     np.savez_compressed(p, **d)
                     files.append(p)
+        # ---- 報告圖（12-02 使用者：「波形和實圖要放進 HTML，且 ARB CASE 也要有單一張波形」）
+        from . import figs as FG
+        from .report import _uniq_join
+        try:
+            FG.wave_png(waves, c["chans"], c.get("units") or {}, ss.model, ms.model, os.path.join(folder, f"{pre}波形.png"),
+                        title=f"#{seq}　{t_trig:%H:%M:%S}　{c.get('trig_text', '')}")
+            files.append(os.path.join(folder, f"{pre}波形.png"))
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ 第 {seq} 次波形圖失敗：{type(e).__name__}: {e}")
+        if arb_info and getattr(self, "_arb_cfgs", None):
+            try:
+                x, acfg = self._arb_cfgs[0]
+                de = arb_info["channels"][0]
+                FG.arb_png(acfg, os.path.join(folder, f"{pre}ARB波形.png"),
+                           title=f"CH{x['ch']} {de.get('template_name', '')}　" + _uniq_join(
+                               (f"Case {de['case']}" if de.get("case") else "", de.get("case_label", ""), de.get("sweep", ""))))
+                files.append(os.path.join(folder, f"{pre}ARB波形.png"))
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ 第 {seq} 次 ARB 波形圖失敗：{type(e).__name__}: {e}")
         # ---- 上／下電方向（決定要不要自動認碟）＋ 各 rail Rise／Fall／Δt 整理表（12-02 簡化：不再存 P 量測、時序圖、突波雜訊、規格判比）
         sq_rows = []
         try:

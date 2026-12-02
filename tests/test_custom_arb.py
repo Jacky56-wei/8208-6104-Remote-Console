@@ -131,8 +131,15 @@ class CustomCaptureTest(unittest.TestCase):
         doc = open(rep, encoding="utf-8").read()
         for want in ("data-allintest-layout", "報告表頭", "陪測儀器", "中控電腦", "Rail 時序整理", "自動認碟", "N6705"):
             self.assertIn(want, doc)
-        self.assertEqual(doc.count("<figure class='shot'"), 0)                     # 每次擷取的實圖不放
-        self.assertEqual(doc.count("<details class='case'"), 0)
+        # 每次擷取（ARB case）一段：實圖＋這個 case 的 ARB 波形＋各通道波形（12-02 使用者後來要求放進來）
+        self.assertEqual(doc.count("<details class='case'"), 2)
+        self.assertEqual(doc.count("<figure class='shot'"), 2 * 3)
+        self.assertIn("ARB 波形（這個 case）", doc)
+        self.assertIn("各通道波形（PC 繪圖）", doc)
+        for seq_dir in glob.glob(os.path.join(cap.run_dir, "000[12]_*")):
+            pre = os.path.basename(seq_dir)[:5]
+            self.assertTrue(os.path.isfile(os.path.join(seq_dir, pre + "ARB波形.png")))
+            self.assertTrue(os.path.isfile(os.path.join(seq_dir, pre + "波形.png")))
         self.assertTrue(os.path.isfile(os.path.join(cap.run_dir, "run_info.json")))
 
 

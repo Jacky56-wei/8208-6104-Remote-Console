@@ -4,4 +4,5 @@ matplotlib>=3.7
 pillow>=9.0
 pyvisa>=1.13       # 需 NI-VISA 或 Keysight IO Libraries（USB-TMC 連 LeCroy）
 pyvisa-py>=0.7     # 找不到 NI-VISA 時改用 "@py" 後端（同 u2core/visapool）
-paramiko>=3.0       # 自動認碟：SSH 到 Linux 主機做 NVMe rescan（只在啟用時才 import）
+pyserial>=3.5       # 測試主機自動連線（u2core.pclink：USB 序列／RJ45 TCP 到 w2agent／u2agent）
+paramiko>=3.0       # 測試主機自動連線：Linux 只接 ETH 時用 SSH 啟動 u2agent（pclink）

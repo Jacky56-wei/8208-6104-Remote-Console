@@ -79,6 +79,7 @@ class SimN6705(N6705):
         super().__init__(addr, log)
         self.bus = bus
         self.loaded, self.labels, self.armed, self.out = {}, {}, set(), {}
+        self.dc = {}                      # 電源手動：VOLT 設定值（MEAS:VOLT? 讀回）
         self.sent = []
 
     def _chk(self):
@@ -127,6 +128,12 @@ class SimN6705(N6705):
         elif c.startswith("OUTP"):
             for ch in chans:
                 self.out[ch] = c.split(",")[0].split()[-1] in ("ON", "1")
+        elif c.startswith("VOLT ") and chans:
+            try:
+                for ch in chans:
+                    self.dc[ch] = float(c.split()[1].split(",")[0])
+            except (IndexError, ValueError):
+                pass
         elif c == "*TRG":
             ch = self._drive()
             if ch is not None and self.bus is not None:
@@ -147,6 +154,9 @@ class SimN6705(N6705):
         if c.startswith("OUTP?"):
             ch = (_chans(c) or [1])[0]
             return "1" if self.out.get(ch) else "0"
+        if c.startswith("MEAS:VOLT?"):
+            ch = (_chans(c) or [1])[0]
+            return f"{self.dc.get(ch, 0.0) if self.out.get(ch) else 0.0:.4f}"
         return "0"
 
 
@@ -243,6 +253,28 @@ def abort(dev, chans, output_off=True, keep=None):
                 errs.append(f"{c}：{e}")
     if errs:
         raise RuntimeError("；".join(errs))
+
+
+def set_dc(dev, ch, volt, curr=None, output=None):
+    """電源手動（2026-12-02 使用者：人工調整 POWER SUPPLY VOLTAGE，預設 0 V）：
+    ABOR:TRAN → VOLT:MODE FIX → VOLT（→ CURR）（→ OUTP ON／OFF）→ 讀回 MEAS:VOLT?（讀不到 → None）。"""
+    ch = int(ch)
+    v = float(volt)
+    if v < 0:
+        raise ValueError("電壓不能是負的")
+    cmds = [f"ABOR:TRAN (@{ch})", f"VOLT:MODE FIX,(@{ch})", f"VOLT {v:g},(@{ch})"]
+    if curr is not None:
+        cmds.append(f"CURR {float(curr):g},(@{ch})")
+    if output is not None:
+        cmds.append(f"OUTP {'ON' if output else 'OFF'},(@{ch})")
+    for c in cmds:
+        dev.w(c)
+    try:
+        return float(str(dev.q(f"MEAS:VOLT? (@{ch})")).split(",")[0])
+    except (TypeError, ValueError):
+        return None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def wait_done(dev, seconds, stop_evt=None):

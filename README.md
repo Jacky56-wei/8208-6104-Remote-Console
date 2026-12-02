@@ -1,6 +1,6 @@
 # Dual Scope with Power Supply Remote（ScopeWaveSaver）v2.0
 
-雙示波器（主 WaveRunner 8208HD ＋ 輔 HDO6104B）＋ Keysight N6705 ARB ＋ Linux 自動認碟。
+雙示波器（主 WaveRunner 8208HD ＋ 輔 HDO6104B）＋ Keysight N6705 ARB ＋ 測試主機自動認碟（Windows w2agent／Linux u2agent）。
 **v2.0 簡化版只做三件事：控制 N6705 ARB、兩台示波器抓波形、自動認碟（NVMe rescan）**；每次擷取後整理一張各 rail Rise／Fall time、Δt、平均的表，全部結束自動匯出 HTML 報告（All in Test 同版面）。
 
 > **📘 操作手冊（圖文版）：[docs/操作手冊.md](docs/操作手冊.md)　｜　[PDF](docs/操作手冊.pdf)**
@@ -8,6 +8,15 @@
 ![主畫面（示範模式，Test ID 11 跑完）](screenshots/ui_main.png)
 
 ## 更新紀錄
+
+## 0.011 測試主機改用 w2agent／u2agent 自動連線；CH3 不帶電壓＋電源手動預設 0 V；HTML 放每個 ARB case 的實圖與波形（2026-12-02 使用者：「這裡用w2agent」「OS自動連線」「改CH3 不帶電壓，用人工去設定ARB或調整POWER SUPPLY VOLTAGE，DEFAULT 0V」「波形和實圖要放進HTML，且ARB CASE 也要有單一張波形」）
+
+- **④ 自動認碟改走測試主機 agent**：拿掉 SSH 主機／埠／帳號／密碼欄。開程式就用 All in Test 共用的 `u2core.pclink` 背景自動連線（RJ45 優先 → USB 序列；Token 配對；設定在 `%APPDATA%\U2TestSuite\shared.json`，跟 All in Test 共用），Windows 走 **w2agent**、Linux 走 **u2agent**，自動判斷。① 多一個「測試主機」燈（顯示「Win11 · w2agent x.x」／「Linux · u2agent x.x」），④ 有「配對／帳密…」。
+  - `nvmehost.AgentNvme`：Windows → `@rescan`（pnputil /scan-devices）、`nvme list -o json`、`@nvme_link`（BDF／link）、`nvme smart-log`、rescan 前 remove → `@remove_rescan nvmeK`；Linux → 原本的 `/sys/bus/pci/rescan`、`nvme list`、lspci。拿掉 SSH 連線（`connect`、`LinuxLink`、`probe`）。
+  - requirements 加 `pyserial`；exe 收 `u2core.pclink`、`plp5.agent`、`lrc_win`、`serial`。
+- **② CH3 不帶電壓**：按鈕、標籤只寫「CH3」（舊設定存的「VIN 12V」開程式改回 CH3）。新增「**電源手動**」列：電壓（**預設 0 V**，每次開程式從 0 V 開始）、限流 5 A、⤒ 設定／⏻ 輸出 ON／輸出 OFF、讀回電壓（`n6705.set_dc`：ABOR:TRAN → VOLT:MODE FIX → VOLT → CURR → OUTP → MEAS:VOLT?）。擷取中不能手動調；開程式、連線都不動輸出。自訂 ARB 預設電壓改 0 V。Test ID 的 VIN 標稱照 Test ID 定義（12 V）不變。
+- **HTML 報告放回每一次擷取（每個 ARB case）一段**：判定（PC recognition 或認碟）、明細、兩台實圖、**這個 case 的 ARB 波形（單張）**、**各通道波形**（PC 用存下來的資料畫）、原始 CSV／.trc 連結；版面仍是 All in Test 的 `write_summary` 原樣呼叫。擷取時每次多存 `<序號>_ARB波形.png`、`<序號>_波形.png`（新模組 `figs.py`）。
+- 測試：`tests` 88 passed（新增 `test_nvme_line.py` w2agent／u2agent 假 agent 5 項、電源手動指令與讀回；`test_custom_arb.py` 報告每個 case 3 張圖）＋ `gui_smoke_simple.py` 6 項（CH3 標籤、電源手動 ON／OFF 指令、自訂 ARB 預設 0 V、測試主機燈一直顯示、舊標籤改回 CH3）。實機模式在沒有儀器／測試主機的環境開過：測試主機顯示「等開機／自動連線中…」、不卡畫面。**實機（w2agent／u2agent 認碟、N6705 電源手動）未驗證。**
 
 ## 0.010 結束自動匯出 HTML 報告（All in Test 同版面）（2026-12-02 使用者：「最後export html」「Follow all in test report 排版方式」「每次截取不用秀到html」）
 
@@ -120,12 +129,12 @@
 | 功能 | 說明 |
 |---|---|
 | ① 儀器連線 | 8208HD（主）、6104B（輔）、N6705（ARB）USB VISA 背景自動連線、斷線重連；連上後自動對時、主 Aux Out → 輔 EXT 同步、bus name、Auto scale。N6705 不動輸出 |
-| ② N6705 ARB 設定 | 輸出通道（預設 CH3 VIN）＋ Test ID 3／5／10／11／12 或 **自訂 ARB**（N6705 前面板全部形狀）；循環、結束後關輸出或維持、沒觸發也存波形 |
+| ② N6705 ARB 設定 | 輸出通道（預設 CH3，不帶電壓）＋ **電源手動**（預設 0 V）＋ Test ID 3／5／10／11／12 或 **自訂 ARB**（N6705 前面板全部形狀）；循環、結束後關輸出或維持、沒觸發也存波形 |
 | ③ 觸發＋擷取 | 主觸發（預設 C8 RSTn 0.9 V，斜率跟 Test ID）、T/div、Delay、只擷取次數、存檔位置、波形格式 |
-| ④ 自動認碟 | Linux SSH：PCIe rescan → `nvme list`／link／SMART → OK／掉盤／降速／降寬；ARB 每個 case 後自動跑 |
+| ④ 自動認碟 | 測試主機（開程式自動連線：Windows w2agent／Linux u2agent，同 All in Test）：PCIe rescan → `nvme list`／link／SMART → OK／掉盤／降速／降寬；ARB 每個 case 後自動跑 |
 | 右欄 | 兩台 SCREEN_DUMP 上下接合（輔上主下）、**Rail 時序整理**（各 rail Rise／Fall time、Δt 對 VIN，本次＋平均）、擷取結果、NVMe 認碟表 |
 
-| HTML 報告 | 結束自動產生 `報告.html`（All in Test 同版面：摘要頁＋完整附錄；表頭、Test ID 結果、Rail 時序整理；不放每次擷取） |
+| HTML 報告 | 結束自動產生 `報告.html`（All in Test 同版面：摘要頁＋完整附錄；表頭、Test ID 結果、Rail 時序整理、每個 ARB case 的實圖＋ARB 波形＋各通道波形） |
 
 ![Rail 時序整理表](screenshots/ui_rail_table.png)
 
@@ -161,7 +170,8 @@ flowchart TB
   subgraph inst ["儀器"]
     LEC["lecroy.py　8208HD／6104B（示範 SimScope）"]
     N67["n6705.py　N6705（示範 SimN6705）"]
-    NVH["nvmehost.py　Linux SSH（paramiko）"]
+    NVH["nvmehost.py　測試主機 agent（w2agent／u2agent）"]
+    PCL["u2core.pclink　測試主機自動連線（RJ45／USB）"]
   end
   CMP["composite.py　兩台實圖上下接合"]
   U2["Autotest_tool u2core（theme／ui／arbmodule／vinsv／scopescale／timesync）"]
@@ -171,7 +181,8 @@ flowchart TB
   GUI --> CAP
   GUI --> SET
   GUI --> LNK
-  GUI --> NVH
+  GUI --> PCL
+  NVH --> PCL
   CAP --> TPL
   CAP --> LNK
   CAP --> CMP
@@ -195,14 +206,14 @@ flowchart TB
 
 ## 執行（Windows）
 
-需要：Python 3.10–3.13（64 位元）、NI-VISA 或 Keysight IO Libraries、Autotest_tool（放同一層會自動找到，例 `C:\SSD_Tool\Autotest_tool`）。套件見 `requirements.txt`（numpy、matplotlib、pillow、pyvisa、pyvisa-py、paramiko）。
+需要：Python 3.10–3.13（64 位元）、NI-VISA 或 Keysight IO Libraries、Autotest_tool（放同一層會自動找到，例 `C:\SSD_Tool\Autotest_tool`）。套件見 `requirements.txt`（numpy、matplotlib、pillow、pyvisa、pyvisa-py、pyserial、paramiko）。測試主機要裝 w2agent（Windows）或 u2agent（Linux），配對設定跟 All in Test 共用。
 
-**雙擊 `run.bat`**（第一次建 `.venv` 裝套件；舊 `.venv` 缺 paramiko 會補裝）。預設接實機；示範模式：`run.bat --demo`。本機 clone 只要 `git pull`。
+**雙擊 `run.bat`**（第一次建 `.venv` 裝套件；舊 `.venv` 缺 paramiko／pyserial 會補裝）。預設接實機；示範模式：`run.bat --demo`。本機 clone 只要 `git pull`。
 
 ```bat
 py -3 -m pip install -r requirements.txt
 py -3 -m scope_wave_saver.gui            REM 接實機
-py -3 -m scope_wave_saver.gui --demo     REM 示範（模擬示波器＋N6705＋Linux）
+py -3 -m scope_wave_saver.gui --demo     REM 示範（模擬示波器＋N6705＋測試主機）
 ```
 
 ### 啟動參數
@@ -250,14 +261,14 @@ py -3 -m pytest tests/gui_smoke_simple.py
 
 ## 打包 exe
 
-雙擊 **`build.bat`** → `dist\ScopeWaveSaver\ScopeWaveSaver.exe`（打包前後保留 `portable`）。`ScopeWaveSaver.spec` 從 Autotest_tool 收 `u2core`（含 `arbview` 給自訂 ARB 頁），v2.0 起 **paramiko 一起打包**（自動認碟）。**exe 要重新打包**。
+雙擊 **`build.bat`** → `dist\ScopeWaveSaver\ScopeWaveSaver.exe`（打包前後保留 `portable`）。`ScopeWaveSaver.spec` 從 Autotest_tool 收 `u2core`（含 `arbview` 給自訂 ARB 頁），測試主機自動連線（`u2core.pclink`、`plp5.agent`、`lrc_win`、pyserial、paramiko）一起打包。**exe 要重新打包**。
 
 ## 目錄清單
 
 ```
 .
 ├── README.md / README_zh-TW.md        說明（後者指向本檔）
-├── requirements.txt                   執行依賴（含 paramiko）
+├── requirements.txt                   執行依賴（含 pyserial、paramiko）
 ├── run.bat / build.bat                啟動／打包（只用 ASCII）
 ├── run_gui.py / ScopeWaveSaver.spec   exe 入口／PyInstaller 設定
 ├── scope_wave_saver/
@@ -273,7 +284,8 @@ py -3 -m pytest tests/gui_smoke_simple.py
 │   ├── sequencing.py / rails.py       上／下電方向、各 rail 10–90 % 與上／下電時間；通道名與標稱
 │   ├── railstat.py                    Rail 時序整理表：Rise／Fall time、Δt、平均（rail_時序整理.csv）
 │   ├── report.py                      HTML 報告內容（交給 u2core.htmlreport.write_summary 排版）、中控電腦資訊
-│   ├── nvmehost.py / nvmecheck.py     Linux SSH NVMe rescan；自動認碟判定
+│   ├── nvmehost.py / nvmecheck.py     測試主機 agent（w2agent／u2agent）NVMe rescan；自動認碟判定
+│   ├── figs.py                        報告圖：每個 ARB case 的 ARB 波形、各通道波形
 │   ├── composite.py / demo_screens.py 兩台實圖上下接合；示範示意圖
 │   ├── foldui.py / tkfit.py / screenfit.py  收合版面；文字不截斷；LCD 自動縮放
 │   ├── tooldir.py                     找 Autotest_tool
@@ -296,7 +308,8 @@ py -3 -m pytest tests/gui_smoke_simple.py
 |---|---|---|---|---|
 | 1 | 高 | 實機：自訂 ARB 下載 | N6705 實機確認各形狀（User Defined、Staircase、Pulse…）下載與輸出波形一致 | 未實機（只在模擬 N6705 驗證過） |
 | 2 | 高 | 實機：兩台擷取 | arm 順序、主觸發、輔跟隨、`FRTR` 強制擷取、SCREEN_DUMP 格線區（`composite.GRID_FRAC`） | 未實機 |
-| 3 | 高 | 實機：Linux 自動認碟 | `sudo -n` rescan、`nvme list`／`smart-log` 格式、link 字串、settle／逾時是否夠、先 remove 再 rescan | 未實機（只在模擬 Linux 驗證過） |
+| 3 | 高 | 實機：測試主機自動認碟 | Win11 w2agent：`@rescan`、`nvme list`、`@nvme_link`、`@remove_rescan`；Linux u2agent：rescan、`nvme list`／`smart-log`；settle／逾時是否夠；跟 All in Test 同時開時 COM 不要互搶 | 未實機（只在假 agent／模擬驗證過） |
+| 3b | 高 | 實機：電源手動 | N6705 CH3 設 0 V／其他電壓、輸出 ON／OFF、MEAS:VOLT? 讀回 | 未實機 |
 | 4 | 中 | exe 重新打包 | `build.bat`，確認 paramiko、`u2core.arbview`、`u2core.htmlreport` 與 logo 有收進去，自訂 ARB 頁、HTML 報告可用 | 未打包 |
 | 5 | 中 | Windows 畫面 | 微軟正黑體字寬、最大化、125 %／150 % 顯示比例下 ② 自訂 ARB 頁排版 | 只在 Linux Xvfb 1920×1080 驗證過 |
 | 6 | 中 | 時基涵蓋 ARB 事件 | Test ID 3（最長 5 s ramp）、Test ID 12（3 s hold）、長的自訂 ARB 要調 T/div、Delay | 使用者確認 |

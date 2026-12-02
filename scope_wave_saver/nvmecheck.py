@@ -293,9 +293,8 @@ class AutoRescan:
         sim = bool(self.cfg.get("sim", True))
         h = None
         try:
-            h = NH.connect(self.cfg.get("host") or "127.0.0.1", port=self.cfg.get("port") or 22,
-                           user=self.cfg.get("user") or "root", password=self.cfg.get("password") or "",
-                           sim=sim, sim_scenario=scenario if sim else None)
+            # 實機：測試主機 agent（u2core.pclink 共用連線，Windows w2agent／Linux u2agent）；示範：模擬主機
+            h = NH.SimHost(scenario or "ok") if sim else NH.agent_host(self.cfg.get("agent"))
             slp = (lambda s: time.sleep(min(s, 0.15))) if sim else self.sleep
             n = dict(self.n, timeout_s=min(self.n["timeout_s"], 1.5)) if sim else self.n   # 示範：不要真的等 15 s
             res = run_check(h, n, self.baseline, delay_s=delay_s if not sim else min(delay_s, 0.5),

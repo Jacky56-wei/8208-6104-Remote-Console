@@ -52,6 +52,28 @@ class SimpleGuiTest(unittest.TestCase):
         for gone in ("tv_pm", "tv_spec", "fig", "seq_pw"):
             self.assertFalse(hasattr(a, gone), gone)
 
+    def test_ch3_no_voltage_and_manual_ps(self):
+        """12-02：CH3 不帶電壓（標籤 CH3）；電源手動預設 0 V，⏻ 輸出 ON → N6705 VOLT／OUTP ON、讀回"""
+        a = self.app
+        self.assertEqual(a.arb_ch_btns[3].cget("text"), "CH3")
+        self.assertEqual(a.v["arb_lb"].get(), "CH3")
+        self.assertEqual(a.v["ps_volt"].get(), "0")
+        a.v["ps_volt"].set("3.3")
+        a.psu_dc(True)
+        self._spin(1.0)
+        self.assertIn("CH3 3.3 V", a.v_ps_read.get())
+        dev = a.psu.dev
+        self.assertIn("VOLT 3.3,(@3)", dev.sent)
+        self.assertIn("OUTP ON,(@3)", dev.sent)
+        a.psu_dc(False)
+        self._spin(0.8)
+        self.assertIn("OUTP OFF,(@3)", dev.sent)
+        a._pick_tpl("CUSTOM")
+        self._spin(0.3)
+        c = a._custom_get()
+        self.assertEqual(c.dc_value, 0.0)
+        self.assertEqual(c.params["TRAP"]["v0"], 0.0)
+
     def test_custom_panel_and_back(self):
         a = self.app
         a._pick_tpl("CUSTOM")
@@ -80,14 +102,14 @@ class SimpleGuiTest(unittest.TestCase):
         self._spin(2.0)
         self.assertTrue(self._shown(a.nvme_box))
         self.assertTrue(self._shown(a.tv_nvme))
-        self.assertTrue(self._shown(a.linux_chip))
+        self.assertTrue(self._shown(a.host_chip))
         self.assertEqual(len(a.tv_nvme.get_children()), 1)   # 示範模式立刻 rescan → 1 顆
         a.v["nvme_on"].set(False)
         a._nvme_toggle()
         self._spin(0.3)
         self.assertFalse(a.nvme_box.winfo_ismapped())
         self.assertIsNone(a.nvme_tab)
-        self.assertFalse(a.linux_chip.winfo_ismapped())
+        self.assertTrue(self._shown(a.host_chip))          # 測試主機燈一直在（OS 自動連線，跟 ④ 勾不勾無關）
 
     def test_rail_table_after_capture(self):
         """各 rail Rise／Fall／Δt 整理表：擷取後有 12 條 rail、表頭短到不用橫捲"""
@@ -122,13 +144,13 @@ class SimpleGuiTest(unittest.TestCase):
         self._spin(0.3)
         a.arb_panel.pick_shape("STEP")
         a.v["prefix"].set("ROUND")
-        a.v["nvme_host"].set("10.1.2.3")
-        a.v["nvme_pw"].set("secret")
+        a.v["ps_volt"].set("7")
+        a.v["arb_lb"].set("VIN 12V")                            # 舊版存的標籤 → 開程式改回 CH3
         a.autosave()
         import json
         d = json.load(open(self.st, encoding="utf-8"))
         self.assertEqual(d["prefix"], "ROUND")
-        self.assertNotIn("nvme_pw", d)                          # 密碼不存
+        self.assertFalse(any(k.startswith("nvme_host") or k == "nvme_pw" for k in d))   # 不再有 SSH 主機／密碼
         self.assertEqual(d["arb_custom"]["shape"], "STEP")
         a._quit()
         from scope_wave_saver.gui import WaveSaverUI
@@ -137,6 +159,8 @@ class SimpleGuiTest(unittest.TestCase):
         self.assertEqual(b.v["prefix"].get(), "ROUND")
         self.assertEqual(b.v["arb_tpl"].get(), "CUSTOM")
         self.assertEqual(b._custom_get().shape, "STEP")
+        self.assertEqual(b.v["ps_volt"].get(), "0")             # 電源手動每次從 0 V 開始
+        self.assertEqual(b.v["arb_lb"].get(), "CH3")
 
 
 if __name__ == "__main__":

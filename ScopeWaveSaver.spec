@@ -19,6 +19,9 @@ U2 = ["u2core", "u2core.alias", "u2core.appdirs", "u2core.autoconn", "u2core.bre
       "u2core.arbmodule", "u2core.arbseq", "u2core.arbview",   # 12-02 自訂 ARB 設定頁（ArbPanel／ArbView）
       "u2core.htmlreport", "u2core.reportlayout", "u2core.reporthdr", "u2core.envphoto", "u2core.excelhtml",
       "u2core.casepurpose", "u2core.cfgxl", "u2core.meascmp", "u2core.iomap",   # 12-02 HTML 報告（All in Test 同版面）
+      "u2core.pclink", "u2core.shared", "u2core.agenticon", "u2core.osswitch", "u2core.linuxnet", "u2core.logsync",
+      "plp5", "plp5.agent", "plp5.hostio", "lrc_win",                            # 12-02 測試主機自動連線（w2agent／u2agent）
+      "serial", "serial.tools.list_ports", "serial.urlhandler.protocol_socket",
       "u2core.vinsv", "u2core.resetprofile"]   # 11-29 Test ID 3／5／10／11／12（arbtpl 延遲 import）
 hidden = U2 + ["scope_wave_saver.gui", "scope_wave_saver.capture", "scope_wave_saver.sequencing", "scope_wave_saver.link",
                "scope_wave_saver.visa", "scope_wave_saver.lecroy", "scope_wave_saver.arbtpl", "scope_wave_saver.n6705",
