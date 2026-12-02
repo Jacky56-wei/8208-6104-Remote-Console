@@ -171,7 +171,13 @@ def _AM():
 
 
 def download(dev, cfg, label=""):
-    """驗證 → 下載（u2core.arbmodule.download：SYST:ERR? / *OPC? 檢查）"""
+    """驗證 → 下載（u2core.arbmodule.download：SYST:ERR? / *OPC? 檢查）。
+    下載前先 *CLS 清掉錯誤佇列（12-02 實機：燈條問過不存在的 CH2 留下 -222 Data out of range／-420 Query UNTERMINATED，
+    下載完一讀 SYST:ERR? 就被當成 ARB 下載錯誤，擷取直接停止）"""
+    try:
+        dev.w("*CLS")
+    except Exception:  # noqa: BLE001
+        pass
     cmds = _AM().download(dev, cfg, trig="BUS", check=True)
     dev.sim_load(cfg, label)
     return cmds
@@ -223,6 +229,7 @@ def output_states(dev, chans=None):
             try:
                 if inst is not None:
                     inst.clear()                        # 丟掉沒回應的那筆，下一個指令才不會錯位
+                dev.w("*CLS")                           # 也清掉這次留下的錯誤（-222／-420），不污染之後的 SYST:ERR?
             except Exception:  # noqa: BLE001
                 pass
             continue

@@ -130,6 +130,9 @@ class PsuChannels(unittest.TestCase):
         def __init__(self):
             self.asked, self.inst = [], PsuChannels.Inst()
 
+        def w(self, c):
+            self.asked.append(c)
+
         def q(self, c):
             self.asked.append(c)
             if c == "OUTP? (@2)":
@@ -140,6 +143,7 @@ class PsuChannels(unittest.TestCase):
         d = self.Dev()
         self.assertEqual(n6705.output_states(d), {1: False, 3: True, 4: False})
         self.assertEqual(d.inst.cleared, 1)
+        self.assertIn("*CLS", d.asked)                             # 清掉 -222／-420
         self.assertEqual(d.inst.timeout, 10000)                    # 逾時設定恢復
         d.asked.clear()
         n6705.output_states(d)
