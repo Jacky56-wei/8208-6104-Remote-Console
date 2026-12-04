@@ -57,6 +57,24 @@ def _num(s):
     return float(m.group()) if m else None
 
 
+
+LOW_FRAC = 0.1          # ARB 準位 ≤ 最高電壓 10 % 算「0 V／DUT 沒電」
+OFF_S_DEF = 1.0         # ramp up 前先下電：降到 0 V 後至少停這麼久（DUT 完全斷電）
+
+
+def _arb_levels(cfg):
+    """ARB 的 (開始電壓, 結束後電壓, 最高電壓)；結束後 = Last Arb Value 停在最後點，否則回 DC 值"""
+    try:
+        from u2core import arbmodule as AM
+        pts = AM.expand(cfg, tail=False, cycles=1)["points"]
+    except Exception:  # noqa: BLE001
+        pts = []
+    if not pts:
+        return 0.0, 0.0, 0.0
+    vs = [float(v) for _t, v in pts]
+    end = vs[-1] if getattr(cfg, "last_value", False) else float(getattr(cfg, "dc_value", vs[-1]) or 0.0)
+    return vs[0], end, max(max(vs), end)
+
 class TriggerTimeout(RuntimeError):
     pass
 
@@ -150,6 +168,8 @@ class Capture:
         self._nvme_last = None
         self._hold_output = False              # 掉盤停止：N6705 只停 ARB、不關輸出
         self.gate_fails = []                   # 認碟關卡逾時、選「繼續下一個 case」的序號
+        self._arb_end = {}                     # 各 ARB 通道上一個 case 結束時的電壓（None = 不知道，例如手動開著）
+        self._arb_off = False                  # 這次 ARB 結束在 0 V（下電 case）→ DUT 沒電，不認碟
         self._trig_how = "主觸發"
         self._tid_rows = []
         from .railstat import RailStats
@@ -293,6 +313,7 @@ class Capture:
             else:
                 idx = (seq - 1) % ns
             cfg = T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
+            self._pre_discharge(seq, x, cfg)
             cmds = self.psu.call(lambda d, cfg=cfg, lb=x.get("label", ""): N.download(d, cfg, lb))
             self._arb_cfgs.append((x, cfg))
             d_s = float(AM.duration(cfg) or 0.0)
@@ -302,10 +323,38 @@ class Capture:
                                          repeat=cfg.repeat, scpi=cmds))
             txt.append(f"CH{x['ch']} {x.get('label', '')} {de['template_name']}" + (f" [{de['sweep']}]" if de.get("sweep") else ""))
         self.psu.call(lambda d: N.start(d, [x["ch"] for x in a["chans"]]))
+        ends = {}
+        for x, cfg in self._arb_cfgs:
+            v0, v1, top = _arb_levels(cfg)
+            self._arb_end[int(x["ch"])] = v1
+            ends[int(x["ch"])] = (v1, top)
+        # 所有 ARB 通道都停在 0 V（Ramp down 等）→ DUT 沒電，這次不認碟
+        self._arb_off = bool(ends) and all(top > 0 and v1 <= LOW_FRAC * top for v1, top in ends.values())
         self._arb_txt = "；".join(txt)
         self._arb_info = info
         self.log(f"⚡ 第 {seq} 次 N6705 ARB 啟動：{self._arb_txt}（{dur * 1e3:.1f} ms）")
         return info, dur
+
+    def _pre_discharge(self, seq, x, cfg):
+        """ARB 從 0 V 開始（Ramp up 等），但輸出現在可能還在高電壓（第一個 case、手動開著、上一個 case 停在 VIN）
+        → 先放電到 0 V 並停 off_s 秒，DUT 真的斷電後才跑（12-04 實機：只有 ARB 前 2 ms 的 0 V，VIN 只掉到 2.4 V）"""
+        from . import n6705 as N
+        v0, _v1, top = _arb_levels(cfg)
+        ch = int(x["ch"])
+        if top <= 0 or v0 > LOW_FRAC * top:
+            return
+        prev = self._arb_end.get(ch)
+        if prev is not None and prev <= LOW_FRAC * top:
+            return                                           # 上一個 case 已經停在 0 V
+        hold = float(self.cfg["arb"].get("off_s", OFF_S_DEF))
+        thr = LOW_FRAC * top
+        v, waited = self.psu.call(lambda d: N.discharge(d, ch, thr, hold_s=hold, stop_evt=self.stop_evt))
+        vt = "讀不到" if v is None else f"{v:.3f} V"
+        ok = v is not None and v <= thr
+        self.log(f"{'⏬' if ok else '⚠'} 第 {seq} 次 ARB 前先下電：CH{ch} 設 0 V、讀回 {vt}"
+                 + (f"，停 {hold:g} s（DUT 完全斷電）" if ok else f"（{waited:.1f} s 內沒降到 {thr:.2f} V 以下）")
+                 + " → 才跑這個 case")
+        self._arb_end[ch] = v if v is not None else 0.0
 
     def _wait_links(self, seq, n_tot):
         down = [ln for ln in self._all_links() if not ln.up]
@@ -558,8 +607,12 @@ class Capture:
             prog("arb", msg="已 arm（輔 → 主）→ N6705 ARB 啟動")
             arb_info, dur = self._arb_go(seq)
             tmo = dur + 1.0
-            self._nvme_kick(seq, self.ARB_PHASE.get(c["arb"]["chans"][0].get("tpl"), "ARB 結束後"),
-                            dur + (self._nv.n["settle_s"] if self._nv else 0.0))
+            if self._arb_off:
+                if self._nv is not None and self._nv.enabled:
+                    self.log(f"第 {seq} 次 ARB 結束在 0 V（下電 case，DUT 沒電）→ 這次不認碟")
+            else:
+                self._nvme_kick(seq, self.ARB_PHASE.get(c["arb"]["chans"][0].get("tpl"), "ARB 結束後"),
+                                dur + (self._nv.n["settle_s"] if self._nv else 0.0))
         prog("waiting", msg="已 arm（輔 → 主），等觸發" + (f"（ARB {self._arb_txt}）" if arb_info else ""))
         forced = False
         if not wait_trig(ms, tmo, self.stop_evt):

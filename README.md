@@ -9,12 +9,14 @@
 
 ## 更新紀錄
 
-## 0.024 rail 平均算太久：擷取卡在「讀波形／存檔」（2026-12-04 本機）
+## 0.024 rail 平均算太久、Ramp up 前沒真的下電（2026-12-04 本機 Test ID 3 case 1）
 
 - 實機跑 Test ID 3 case 1：波形 10:52 存完，之後 5 分鐘以上沒動（沒寫 summary、沒進認碟）。原因：`sequencing.steady_mean` 用「1 % 長度」的移動平均（1–2 M 點 → 1–2 萬點視窗），`np.convolve` 是 O(N×n)，12 個通道要算好幾分鐘。
 - 改成累加和 O(N)（`sequencing.movavg_valid`，結果跟 convolve 一樣）；`waveview._movavg` 一起改。1 M／2 M 點 × 12 通道：約 40 s → 0.5 s（雲端機）。
 - 強制擷取後 Auto scale：VIN／VBUS 範圍改成這組 ARB 的最高電壓（原本取 max(ARB, 12 V)，3.3 V 的 VIN 被設成 5 V/div）。
-- 測試：新增 `tests/test_movavg_speed.py`（結果跟 convolve 一致、全尺寸 analyze < 8 s）。
+- **Ramp up 前先下電**：實機 case 1（Ramp up 1.65 ms）輸出原本開在 3.3 V，ARB 前只有 2 ms 0 V，DUT 電容放不掉：C8 VIN 只掉到 2.4 V、CORE 一直 0.745 V（DUT 沒斷電），主觸發 1.65 V 也沒過 → 強制擷取。現在 ARB 從 0 V 開始、而輸出可能還在高電壓時（第一個 case、上一個 case 停在 VIN），先設 0 V（輸出保持 ON 讓 N6705 主動放電）、讀回 ≤ 10 % 後再停 1 s（`n6705.discharge`），才跑 ARB。
+- **Ramp down 之後不認碟**：ARB 停在 0 V 的 case（DUT 沒電）不做 NVMe rescan，不會被認碟關卡卡住。
+- 測試：新增 `tests/test_movavg_speed.py`（結果跟 convolve 一致、全尺寸 analyze < 8 s）、`tests/test_ramp_discharge.py`（下電順序、Ramp down 不認碟）。
 
 ## 0.023 主 C8 改 VIN 當觸發、輔 C1 改 RSTn；認不到 NVMe 可記 FAIL 繼續（2026-12-04 使用者：「主 ch8 改 VIN 當 trigger，slave ch1 改為 rstn」「會看到 ramp 超出一定值就會認不到 nvme」）
 

@@ -361,6 +361,33 @@ def set_dc(dev, ch, volt, curr=None, output=None):
         return None
 
 
+def discharge(dev, ch, thr_v, hold_s=1.0, max_s=6.0, stop_evt=None):
+    """2026-12-04 實機：ramp up case 的 ARB 前面只有 2 ms 0 V，輸出原本在 3.3 V 時 DUT 電容放不掉
+    （VIN 只掉到 2.4 V、CORE 沒掉 → DUT 根本沒斷電，主觸發 1.65 V 也沒過）。
+    → 先設 0 V（輸出保持 ON，讓 N6705 下拉電路主動放電），等讀回 ≤ thr_v，再至少停 hold_s 秒（DUT 完全斷電）。
+    回傳 (最後讀回 V 或 None, 實際等了幾秒)"""
+    t0 = time.time()
+    v = set_dc(dev, ch, 0.0, output=True)
+    t_low = None
+    while True:
+        now = time.time()
+        if v is not None and v <= thr_v and t_low is None:
+            t_low = now
+        if t_low is not None and now - t_low >= hold_s:
+            break
+        if now - t0 >= max_s:
+            break
+        if stop_evt is not None and stop_evt.wait(0.1):
+            break
+        if stop_evt is None:
+            time.sleep(0.1)
+        try:
+            v = float(str(dev.q(f"MEAS:VOLT? (@{int(ch)})")).split(",")[0])
+        except Exception:  # noqa: BLE001
+            v = None
+    return v, time.time() - t0
+
+
 def wait_done(dev, seconds, stop_evt=None):
     """等 ARB 跑完（時間 = ARB 長度；可被 stop_evt 中斷）"""
     t_end = time.time() + max(float(seconds), 0.0)
