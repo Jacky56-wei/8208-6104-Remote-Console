@@ -92,15 +92,22 @@ class ModuleModelTest(unittest.TestCase):
         from scope_wave_saver import n6705 as N
 
         class Dev:
+            sim = False
+            inst = None
+
             def __init__(self):
                 self.sent = []
 
             def q(self, c):
                 self.sent.append(c)
-                return "(@1,3)" if c.startswith("SYST:CHAN:LIST") else '"N6762A","N6731B"'
+                if c == "SYST:CHAN:MOD? (@1)":
+                    return '"N6762A"'
+                if c == "SYST:CHAN:MOD? (@3)":
+                    return "N6731B"
+                raise TimeoutError("VI_ERROR_TMO")
         d = Dev()
         self.assertEqual(N.module_models(d), {1: "N6762A", 3: "N6731B"})
-        self.assertIn("SYST:CHAN:MOD? (@1,3)", d.sent)
+        self.assertIn("SYST:CHAN:MOD? (@3)", d.sent)
         n = len(d.sent)
         N.module_models(d)
         self.assertEqual(len(d.sent), n)                       # 同一次連線只問一次
