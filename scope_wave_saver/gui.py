@@ -2086,7 +2086,7 @@ class WaveSaverUI(tk.Tk):
                     continue
                 vn = VNOM.get(nm, 0)
                 if nm in ("VIN", "VBUS") and vtop > 0:
-                    vn = max(vtop, vn or 0)
+                    vn = vtop                       # 12-04：PJ2 M.2 VIN 3.3 V 不要被 12 V 標稱撐成 5 V/div
                 if vn:
                     rows.append({"ch": i + 1, "vmax": float(vn)})
             plan[m] = rows
