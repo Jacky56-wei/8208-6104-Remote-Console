@@ -149,6 +149,7 @@ class WaveSaverUI(tk.Tk):
                 d = json.load(f)
         except (OSError, ValueError):
             return
+        self._hv_saved = {k: d[k] for k in ("scope_vdiv", "scope_names", "scope_roles", "scope_hv_time") if k in d}
         for k in SAVE_KEYS:
             if k in d and k in self.v:
                 try:
@@ -204,6 +205,17 @@ class WaveSaverUI(tk.Tk):
         # 12-04：Test ID 參數（VIN 標稱、t1、margin %…）也存，重開程式不再變回預設（之前 VIN 每次回到 12）
         d["arb_params"] = {k: var.get() for k, var in self.v.items()
                            if k.startswith("arb_") and k.count("_") >= 2 and k.split("_")[1] in self._T.FIELDS}
+        # 12-04 使用者：「示波器 SCALE H/V 請吃 ScopeWaveSaver 最後設定」→ All in Test tool（u2core.swshv）讀這份：
+        #   最後讀回／Auto scale 後的每通道 V/div、Offset（主、輔）＋通道名稱；H（T/div、Delay）在上面的 tdiv／delay／tdiv_s／delay_s
+        vh = getattr(self, "scope_vhold", {}) or {}
+        if vh:
+            d["scope_vdiv"] = {m: [{k: r.get(k) for k in ("ch", "vdiv", "offset")} for r in rows]
+                               for m, rows in vh.items()}
+            d["scope_names"] = {m: list(NAMES.get(m, [])) for m in vh}
+            d["scope_roles"] = {"master": self.master_model.get(), "slave": SLAVE_DEF}
+            d["scope_hv_time"] = getattr(self, "_vhold_time", "") or time.strftime("%Y-%m-%d %H:%M:%S")
+        else:                                            # 這次開程式還沒讀回 → 保留上次存的（不要被蓋掉）
+            d.update(getattr(self, "_hv_saved", {}) or {})
         d["case_ovr"] = {k: v for k, v in getattr(self, "_case_ovr", {}).items() if v}
         d["case_n"] = {k: self._case_n.get(k) for k in d["case_ovr"]}
         try:
@@ -1293,6 +1305,8 @@ class WaveSaverUI(tk.Tk):
         if not hasattr(self, "scope_vhold"):
             self.scope_vhold = {}
         self.scope_vhold[m] = rows
+        self._vhold_time = time.strftime("%Y-%m-%d %H:%M:%S")
+        post(self.autosave)                              # 12-04：讀回的 H/V 存檔（All in Test tool 吃最後設定）
         msg = "V " + "、".join(f"C{r['ch']} {r['vdiv']:g}/div" for r in rows)
         td = ST._num(dev.q("TIME_DIV?"))
         dl = ST._num(dev.q("TRIG_DELAY?"))
@@ -2467,6 +2481,12 @@ class WaveSaverUI(tk.Tk):
                 self._nvme_fill(nv)
             self.saved_txt.see("end")
         elif kind == "vdiv":
+            if d.get("rows"):                            # 12-04：Auto scale 調完讀回 → 記成最後的 V/div 並存檔
+                if not hasattr(self, "scope_vhold"):
+                    self.scope_vhold = {}
+                self.scope_vhold[d["model"]] = [dict(r) for r in d["rows"] if r.get("vdiv")]
+                self._vhold_time = time.strftime("%Y-%m-%d %H:%M:%S")
+                self.autosave()
             self.log(f"[{d['model']}] 強制擷取後 Auto scale 讀回：" + "、".join(
                 f"C{r['ch']} {r['vdiv']:g}/div" for r in d.get("rows") or [] if r.get("vdiv") is not None))
         elif kind == "nvme_drop":

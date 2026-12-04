@@ -9,6 +9,13 @@
 
 ## 更新紀錄
 
+## 0.037 最後的示波器 H/V 存檔給 All in Test tool 用（2026-12-04 使用者：「示波器 SCALE H/V 請吃 Scopewavesaver 最後設定」）
+
+- 設定檔（`%APPDATA%\scope_wave_saver\settings.json`）多存：每次「讀回儀器設定」或強制擷取後 Auto scale 讀回的每通道 **V/div、Offset**（主 8208HD、輔 6104B，`scope_vdiv`）、通道名稱、存的時間。H（主／輔各自 T/div、Delay）原本就有存（`tdiv`、`delay`、`tdiv_s`、`delay_s`）。
+- 這次開程式還沒讀回 → 保留上次存的，不會被蓋掉。
+- All in Test tool 的 Abnormal VIN（Test ID 3／10／11／12）讀這份檔套用 H/V（見 All in Test README §0.291）。
+- 測試：`tests/test_hv_save.py`。`gui_smoke_simple.py::test_rail_table_after_capture` main 上就失敗（跟這次無關）。
+
 ## 0.036 合併圖刻度固定、標籤錯開；讀回儀器設定；輔收滿觸發前才啟動 ARB（2026-12-04 使用者：「看 report 刻度一樣有錯位」「6104 都不一樣」「label 要調整好位置」「做一個讀回儀器設定，因為會人工設好」）
 
 - 合併圖（`figs.combined_png`）：時間、電壓刻度整輪固定（時間 = 兩台示波器設定畫面的聯集；電壓 = 這輪 ARB 最高電壓 × 1.1、取 0.5 V 整數倍），每張圖位置一樣；每條線的名稱標在右邊、上下錯開＋引線；電流（IBUS）改放下面小圖。
