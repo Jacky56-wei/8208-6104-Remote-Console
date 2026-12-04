@@ -325,6 +325,60 @@ class SimpleGuiTest(unittest.TestCase):
         self.assertEqual(b.v["ps_volt"].get(), "0")             # 電源手動每次從 0 V 開始
         self.assertEqual(b.v["arb_lb"].get(), "CH3")
 
+    def test_os_switch_and_windows_update(self):
+        """12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「Linux Windows 切換設定」「然後把 Windows 更新也加入」
+        → ④ 測試主機 OS 列（下次開機 Linux／Win11、設為預設、切換並重開、Win11 狀態、Windows 更新）真的有顯示；
+        自動認碟沒啟用也看得到；Win11 時 Windows 更新視窗打得開、面板與記錄都有高度"""
+        a = self.app
+        self.assertFalse(a.nvme_box.winfo_ismapped())          # 自動認碟沒啟用
+        row = a.os_row
+        self.assertIsNotNone(row)
+        for w in (row, row.pill, row.onoff, row.switch_btn, row.reload_btn, row.win_btn, a.btn_winupd, row.cur_label):
+            self.assertTrue(self._shown(w), w)
+        self._spin(2.0)
+        self.assertIn("DEMO", a.getvar(str(row.cur_label.cget("textvariable"))))
+        self.assertIn("disabled", row.switch_btn.state())          # 示範模式不能切
+        self.assertIn("disabled", a.btn_winupd.state())            # 沒連 Win11 不能按
+        a.v_status.set("")
+        a._win_update_open()                                       # 沒連 Win11 → 擋下、說原因
+        self.assertIn("Win11", a.v_status.get())
+        self.assertIsNone(getattr(a, "_wu_win", None))
+
+        class H:                                                   # 假的 Win11（w2agent）連線
+            hello = {"ver": "1.6"}
+            cfg = {"agent_net_host": "10.4.0.1", "agent_net_port": 5555, "agent_token": "t"}
+            is_network = True
+
+            def is_windows(self):
+                return True
+
+        class L:
+            S = None
+
+            def __init__(self):
+                self.h = H()
+
+            def current(self):
+                return self.h
+
+            def _stale(self, h):
+                return False
+        a.pclink = L()
+        a._win_update_open()
+        self._spin(0.6)
+        w = a._wu_win
+        self.assertIsNotNone(w)
+        p = a._wu_panel
+        for x in (p, p.relay_btn, p.scan_btn, p.inst_btn, p.tree):
+            self.assertTrue(self._shown(x), x)
+        logs = [c for c in p.master.winfo_children() if c.winfo_class() == "Text"]
+        self.assertTrue(logs and self._shown(logs[0]))
+        a._win_update_open()                                       # 再按一次：同一個視窗，不開第二個
+        self.assertIs(a._wu_win, w)
+        a._wu_close()
+        self.assertIsNone(a._wu_win)
+        a.pclink = None
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,7 +22,9 @@ U2 = ["u2core", "u2core.alias", "u2core.appdirs", "u2core.autoconn", "u2core.bre
       "u2core.pclink", "u2core.shared", "u2core.agenticon", "u2core.osswitch", "u2core.linuxnet", "u2core.logsync",
       "plp5", "plp5.agent", "plp5.hostio", "lrc_win",                            # 12-02 測試主機自動連線（w2agent／u2agent）
       "serial", "serial.tools.list_ports", "serial.urlhandler.protocol_socket",
-      "u2core.vinsv", "u2core.resetprofile"]   # 11-29 Test ID 3／5／10／11／12（arbtpl 延遲 import）
+      "u2core.vinsv", "u2core.resetprofile",
+      "u2core.pilltoggle", "u2core.boottime", "u2core.wininspect",               # 12-05 測試主機 Linux／Win11 切換（osswitch.row）
+      "win11host", "lrc_scope", "hostcmd", "ssst_theme", "win_update", "win_update_ui"]   # 12-05 Windows 更新（All in Test 同面板）   # 11-29 Test ID 3／5／10／11／12（arbtpl 延遲 import）
 hidden = U2 + ["scope_wave_saver.gui", "scope_wave_saver.capture", "scope_wave_saver.sequencing", "scope_wave_saver.link",
                "scope_wave_saver.visa", "scope_wave_saver.lecroy", "scope_wave_saver.arbtpl", "scope_wave_saver.n6705",
                "scope_wave_saver.nvmecheck", "scope_wave_saver.nvmehost",          # 12-02 自動認碟（Linux SSH NVMe rescan）
@@ -38,7 +40,7 @@ except Exception:  # noqa: BLE001
 
 a = Analysis(
     ["run_gui.py"],
-    pathex=[os.path.abspath("."), TOOL],
+    pathex=[os.path.abspath("."), TOOL, os.path.join(TOOL, "lrc_win"), os.path.join(TOOL, "lrc_scope")],
     datas=[(os.path.join("scope_wave_saver", "assets"), os.path.join("scope_wave_saver", "assets")),
            (os.path.join(TOOL, "assets", "ssstc_logo_28.png"), "assets"),    # HTML 報告抬頭 logo（u2core.htmlreport._asset）
            (os.path.join(TOOL, "dut_power", "M2_3V3_PowerIC_DesignSpec.json"), "dut_power")],   # 12-03 PJ2 設計對照
