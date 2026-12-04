@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import time
 import json
 import os
 import queue
@@ -59,6 +60,8 @@ SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level"
 
 class WaveSaverUI(tk.Tk):
     TRIG_RUN_STATES = ("waiting", "arb")          # 觸發燈條流水的時機：已 arm 等觸發、N6705 ARB 跑中
+    STATE_SHORT = {"nvme": "認碟中", "arb": "ARB 跑中", "arming": "arm", "waiting": "等觸發", "reading": "存檔中",
+                   "paused": "暫停"}                    # case 表「進度」欄用的短字
     STATE_TXT = {"nvme": "等測試主機 rescan 認盤", "arb": "N6705 ARB 啟動", "arming": "arm 中（輔 → 主）",
                  "waiting": "已 arm，等觸發", "reading": "讀取 / 存檔中", "paused": "⏸ 暫停"}
 
@@ -540,14 +543,20 @@ class WaveSaverUI(tk.Tk):
         self.btn_case_exp.pack(side="right", padx=4)
         self.Tip(self.btn_case_exp, "每個 case 的 ARB 各存一個 N6705 CSV（TestID11_Case01.csv…），可用 Excel／記事本改點表後再匯入；"
                                     "雙擊一列 → 直接在對話框編輯那個 case")
-        cols = ("run", "case", "cond", "point", "dur", "src")
-        tbox, tv = TF.scrolled(self.arb_tid, columns=cols, show="headings", height=6, selectmode="browse")
-        for c, h, w, anc in (("run", "跑", 40, "center"), ("case", "Case", 50, "center"), ("cond", "條件", 260, "w"),
-                             ("point", "Point", 220, "w"), ("dur", "ARB 長度 ms", 90, "e"), ("src", "ARB", 110, "center")):
+        cols = ("run", "case", "cond", "point", "dur", "src", "stat")
+        tbox, tv = TF.scrolled(self.arb_tid, columns=cols, show="headings", height=6, selectmode="browse",
+                              fit_min={"stat": 150})
+        for c, h, w, anc in (("run", "跑", 40, "center"), ("case", "Case", 50, "center"), ("cond", "條件", 200, "w"),
+                             ("point", "Point", 170, "w"), ("dur", "ARB 長度 ms", 90, "e"), ("src", "ARB", 100, "center"),
+                             ("stat", "進度", 150, "w")):
             tv.heading(c, text=h)
-            tv.column(c, width=w, minwidth=36, anchor=anc, stretch=c in ("cond", "point"))
+            tv.column(c, width=w, minwidth=140 if c == "stat" else 36, anchor=anc, stretch=c in ("cond", "point"))
         tv.tag_configure("off", foreground="#8C959F")
         tv.tag_configure("edit", background="#FFF8C5")
+        # 12-04 使用者：「每個在跑 test case 沒有進度嗎?」→「進度」欄：▶ 跑中（已花時間、目前步驟）／✓ PASS／✗ FAIL
+        tv.tag_configure("st_run", foreground=ERR_C[0], background=ERR_C[1])
+        tv.tag_configure("st_pass", foreground=PASS_C[0])
+        tv.tag_configure("st_fail", foreground=FAIL_C[0])
         tbox.pack(fill="x", pady=(2, 0))
         tv.bind("<Button-1>", self._case_click, add="+")
         tv.bind("<<TreeviewSelect>>", lambda _e: self._arb_changed())
@@ -556,6 +565,7 @@ class WaveSaverUI(tk.Tk):
         self._case_off = {}                               # tpl → 不跑的 case idx
         self._case_n = {}
         self._case_ovr = {}                               # tpl → {str(idx): ArbConfig.to_dict()}（匯入／編輯過的 case）
+        self._case_stat = {}                              # tpl → {idx: (進度文字, tag)}（擷取中更新）
         self.fig_arb = Figure(figsize=(8.2, 1.7), dpi=96, facecolor="#FFFFFF")
         self.cv_arb = FigureCanvasTkAgg(self.fig_arb, self.arb_tid)
         self.cv_arb.get_tk_widget().pack(fill="x", pady=(4, 0))
@@ -768,11 +778,13 @@ class WaveSaverUI(tk.Tk):
         sel = tv.selection()
         keep = sel[0] if sel else None
         tv.delete(*tv.get_children())
+        stat = getattr(self, "_case_stat", {}).get(tpl, {})
         for idx, no, cond, pt, dur, ed in rows:
-            tags = (("off",) if idx in off else ()) + (("edit",) if ed else ())
+            st, stag = stat.get(idx, ("", ""))
+            tags = (("off",) if idx in off else ()) + (("edit",) if ed else ()) + ((stag,) if stag else ())
             tv.insert("", "end", iid=str(idx), values=("☐" if idx in off else "☑", no, cond, pt,
                                                          "" if dur is None else f"{dur * 1e3:.1f}",
-                                                         "✎ 已編輯" if ed else "Test ID 定義"), tags=tags)
+                                                         "✎ 已編輯" if ed else "Test ID 定義", st), tags=tags)
         if keep is not None and tv.exists(keep):
             tv.selection_set(keep)
         n = len(rows)
@@ -2252,6 +2264,12 @@ class WaveSaverUI(tk.Tk):
             b.configure(state="disabled")
         self.btn_stop.configure(state="normal")
         self._cap_last = "—"
+        self._run_tpl = (cfg.get("arb") or {}).get("chans", [{}])[0].get("tpl") if cfg.get("arb") else None
+        self._run_case, self._run_t0, self._run_t00, self._prog_d = None, None, time.monotonic(), None
+        if self._run_tpl:
+            self._case_stat[self._run_tpl] = {}
+            self._case_fill()
+        self._prog_tick()
         self._head_text()
         self._rail_fill([])
         self.v_rail_note.set("電壓 V、時間 ms；擷取中…")
@@ -2262,10 +2280,53 @@ class WaveSaverUI(tk.Tk):
             self.cap.stop()
             self.log("■ 停止（等這一次結束）")
 
-    def _prog_text(self, n, N, state="", msg=""):
+    def _prog_text(self, n, N, state="", msg="", d=None):
         cnt = f"{n} / {N}" if N > 0 else f"{n} 次（直到停止）"
         st = self.STATE_TXT.get(state, state)
-        return f"{cnt}　·　最後觸發 {self._cap_last}　·　{st}" + (f"：{msg}" if msg and state in ("paused", "nvme") else "")
+        d = d or {}
+        cur = ""
+        if d.get("seq"):                                   # 12-04：正在跑第幾個、哪個 case、這個 case 花了多久、全部花了多久
+            cur = (f"　·　跑第 {d['seq']}{'' if N <= 0 else f' / {N}'} 個" + (f"（{d['case_txt']}）" if d.get("case_txt") else "")
+                   + f" 已 {self._mmss(getattr(self, '_run_t0', None))}")
+        tot = f"　·　總計 {self._mmss(getattr(self, '_run_t00', None))}" if getattr(self, "_run_t00", None) else ""
+        return f"{cnt}{cur}　·　{st}" + (f"：{msg}" if msg else "") + tot + f"　·　最後觸發 {self._cap_last}"
+
+    @staticmethod
+    def _mmss(t0):
+        if t0 is None:
+            return "0:00"
+        sec = int(time.monotonic() - t0)
+        return f"{sec // 3600}:{sec // 60 % 60:02d}:{sec % 60:02d}" if sec >= 3600 else f"{sec // 60}:{sec % 60:02d}"
+
+    def _case_mark(self, idx, txt, tag):
+        """case 表「進度」欄（擷取中）；切到別的 Test ID 也記著，切回來還看得到"""
+        tpl = getattr(self, "_run_tpl", None)
+        if idx is None or not tpl:
+            return
+        self._case_stat.setdefault(tpl, {})[idx] = (txt, tag)
+        tv = getattr(self, "tv_case", None)
+        if tv is None or self.v["arb_tpl"].get() != tpl or not tv.exists(str(idx)):
+            return
+        tv.set(str(idx), "stat", txt)
+        tags = tuple(t for t in tv.item(str(idx), "tags") if not t.startswith("st_")) + (tag,)
+        tv.item(str(idx), tags=tags)
+        if tag == "st_run":
+            tv.see(str(idx))
+
+    def _prog_tick(self):
+        """擷取中每秒更新一次已花時間（等認碟／重開主機時畫面也會動）"""
+        if self.cap is None or not self.cap.running:
+            return
+        d = getattr(self, "_prog_d", None)
+        if d and self._run_t0 is not None:
+            N = self.cap.cfg["count"]
+            st = d.get("state", "")
+            self.v_prog.set(self._prog_text(d.get("n", 0), N, st, d.get("msg", ""), d))
+            self._case_mark(self._run_case, f"▶ {self.STATE_SHORT.get(st, st)} {self._mmss(self._run_t0)}", "st_run")
+        try:
+            self.after(1000, self._prog_tick)
+        except tk.TclError:
+            pass
 
     def _set_trig(self, st, txt):
         self._trig_state = st
@@ -2304,8 +2365,12 @@ class WaveSaverUI(tk.Tk):
             self._set_trig("run" if st in self.TRIG_RUN_STATES else "ABORTED" if st == "paused" else "idle",
                            {"waiting": "等觸發", "arb": "ARB 跑中，等觸發", "paused": "暫停（斷線）", "reading": "讀波形／存檔",
                             "arming": "arm 中", "nvme": "等認盤"}.get(st, "擷取中"))
-            txt = self._prog_text(d.get("n", 0), N, st, d.get("msg", ""))
+            if d.get("case_idx") is not None and d.get("case_idx") != self._run_case:
+                self._run_case, self._run_t0 = d["case_idx"], time.monotonic()
+            self._prog_d = d
+            txt = self._prog_text(d.get("n", 0), N, st, d.get("msg", ""), d)
             self.v_prog.set(txt)
+            self._case_mark(self._run_case, f"▶ {self.STATE_SHORT.get(st, st)} {self._mmss(self._run_t0)}", "st_run")
             self.v_status.set(f"擷取 {txt}")
             bad = st == "paused"
             self.lb_v.configure(text="暫停" if bad else "擷取中", fg=(ERR_C if bad else PASS_C)[0], bg=(ERR_C if bad else PASS_C)[1])
@@ -2313,6 +2378,15 @@ class WaveSaverUI(tk.Tk):
             if N > 0:
                 self.pb.configure(value=d["seq"])
             nv = d.get("nvme")
+            nvr = (nv or {}).get("result") if isinstance(nv, dict) else None
+            if d.get("missed"):
+                self._case_mark(self._run_case, f"✗ 未觸發 {self._mmss(self._run_t0)}", "st_fail")
+            else:
+                ok = nvr in (None, "", "OK")
+                lk = (nv or {}).get("link", "") if isinstance(nv, dict) else ""
+                self._case_mark(self._run_case, f"{'✓ PASS' if ok else '✗ ' + str(nvr)} {lk} {self._mmss(self._run_t0)}".replace("  ", " "),
+                                "st_pass" if ok else "st_fail")
+            self._run_t0 = None
             if d.get("missed"):
                 self.v_prog.set(self._prog_text(d["seq"], N, "未觸發"))
                 self.saved_txt.insert("end", f"#{d['seq']}  未觸發（{d.get('arb', '')}）：{d.get('msg', '')}\n")
@@ -2364,6 +2438,9 @@ class WaveSaverUI(tk.Tk):
             if d.get("dir") or (self.cap and self.cap.run_dir):
                 self._last_run = d.get("dir") or self.cap.run_dir
                 self.btn_html.configure(state="normal")
+            if self._run_t0 is not None:                       # 跑到一半停止 / 出錯
+                self._case_mark(self._run_case, f"■ 中止 {self._mmss(self._run_t0)}", "st_fail")
+                self._run_t0 = None
             if kind == "finished":
                 gaps = d.get("gaps") or []
                 self.v_prog.set(self._prog_text(d["n"], N, "完成") + (f"（斷線空檔 {len(gaps)} 次）" if gaps else ""))

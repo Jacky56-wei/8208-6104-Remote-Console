@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.034 每個 test case 的進度；link 降速不再一直 rescan／重開主機（2026-12-04 使用者：「每個在跑test case 沒有進度嗎?」）
+
+- ① case 表多一欄「進度」：跑中顯示「▶ 認碟中／ARB 跑中／等觸發／存檔中 + 已花時間」（底色標出目前那列），跑完「✓ PASS Gen5 x4 1:23」或「✗ 降速／未觸發／中止」。
+- 上方進度列：「n / N · 跑第 k / N 個（Case 3 95 %）已 m:ss · 目前步驟：說明 · 總計 m:ss」，每秒更新（等認碟、重開主機時也會動）。
+- 實機 15:21 看到碟是 Gen4 x4、預期設 Gen5 x4 → 判「降速」，認碟關卡把它當「沒認到」一直 rescan、PS_ON 重開主機。改成：碟有認到（降速／降寬／SMART 警告）就不再 rescan、不重開，照樣判 FAIL、繼續下一個 case；只有真的沒認到（掉盤／連線失敗）才 rescan／重開。
+- 檔案：`gui.py`（進度欄、`_prog_text`、`_prog_tick`、`_case_mark`）、`capture.py`（`_case_of`、`_nvme_gate` 的 `seen`）。
+- 測試：`tests/test_tid10_report.py::CaseProgressTest`、`tests/test_nvme_gate.py::DowngradeNoLoopTest`；全部 143 passed、GUI 煙霧 OK、進度欄 1456×819 下寬 150 px 有顯示。未實機。
+
 ## 0.033 預期 link 預設 Gen5 x4（2026-12-04 使用者：「正常要gen5 4lane」）
 
 - ④「預期 link」預設 Gen5 x4：認到但低於 Gen5 或少於 x4 → 判降速／降寬 FAIL（認碟關卡也會繼續 rescan、逾時照設定處理）；改空白才回到「以第一次 OK 為基準」。

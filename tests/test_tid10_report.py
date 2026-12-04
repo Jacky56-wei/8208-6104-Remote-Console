@@ -223,3 +223,33 @@ class ExpectGen5Test(unittest.TestCase):
         a = G.WaveSaverUI(demo=True, settings=os.path.join(tempfile.mkdtemp(), "s.json"))
         self.addCleanup(lambda: a.destroy())
         self.assertEqual(a.v["nvme_expect"].get(), "Gen5 x4")
+
+
+class CaseProgressTest(unittest.TestCase):
+    """12-04「每個在跑 test case 沒有進度嗎?」：case 表「進度」欄 ＋ 進度列顯示第幾個、哪個 case、已花時間"""
+    def test_progress_marks(self):
+        from scope_wave_saver import gui as G
+        a = G.WaveSaverUI(demo=True, settings=os.path.join(tempfile.mkdtemp(), "s.json"))
+        self.addCleanup(lambda: a.destroy())
+        a.v["arb_tpl"].set("SV10")
+        a._case_fill()
+        a.update()
+
+        class Cap:
+            running = True
+            cfg = {"count": 7}
+        a.cap = Cap()
+        a._run_tpl, a._run_case, a._run_t0, a._run_t00, a._prog_d = "SV10", None, None, G.time.monotonic(), None
+        a._case_stat["SV10"] = {}
+        a._on_cap("progress", {"n": 0, "N": 7, "seq": 1, "state": "nvme", "msg": "等測試主機 rescan 認盤",
+                               "case_idx": 0, "case_txt": "Case 1 90 %"})
+        tv = a.tv_case
+        self.assertTrue(tv.set("0", "stat").startswith("▶ 認碟中"))
+        self.assertIn("跑第 1 / 7 個（Case 1 90 %）", a.v_prog.get())
+        a._on_cap("captured", {"seq": 1, "N": 7, "missed": True, "msg": "x", "arb": "", "nvme": None})
+        self.assertTrue(tv.set("0", "stat").startswith("✗ 未觸發"))
+        self.assertIn("st_fail", tv.item("0", "tags"))
+        # 欄位真的看得到
+        a.geometry("1920x1080")
+        a.update()
+        self.assertIn("stat", tv["displaycolumns"] if tv["displaycolumns"] != ("#all",) else tv["columns"])

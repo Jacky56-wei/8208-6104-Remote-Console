@@ -118,3 +118,13 @@ class NvmeGateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_U2, "需要 Autotest_tool u2core（U2_TOOL_DIR）")
+class DowngradeNoLoopTest(unittest.TestCase):
+    """12-04 實機：預期 Gen5 x4、實際 Gen4 x4（降速）→ 碟有認到：不再 rescan、不重開主機，判 FAIL 繼續"""
+    def test_down_speed_continues(self):
+        cap, rows, logs = _run("ok,down_speed,ok", gate_s=30, cases=(0, 1))
+        self.assertEqual(len(rows), 2, logs[-6:])
+        self.assertEqual([r["NVMe 判定"] for r in rows], ["OK", "降速"])   # 以前會再 rescan 變成 OK
+        self.assertFalse(any("再 rescan 第" in x for x in logs))
