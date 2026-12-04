@@ -272,3 +272,88 @@ class ProgTickTest(unittest.TestCase):
         self.assertIn("總計 1:05", a.v_prog.get())
         self.assertNotIn("認盤：等測試主機", a.v_prog.get())
         a.cap.running = False
+
+
+class ComboAxesTest(unittest.TestCase):
+    """12-04「刻度一樣有錯位」「並非每張圖都一樣位置」「label 全在一起看不出來」"""
+    def test_spread(self):
+        from scope_wave_saver.figs import _spread
+        ys = _spread([1.0, 1.01, 1.02, 3.3], -0.2, 4.0, 0.3)
+        s = sorted(ys)
+        self.assertTrue(all(b - a >= 0.3 - 1e-9 for a, b in zip(s, s[1:])))
+        self.assertTrue(all(-0.2 <= y <= 4.0 for y in ys))
+
+    def test_fixed_limits(self):
+        import numpy as np
+        from matplotlib.figure import Figure
+        from scope_wave_saver import figs as FG
+        seen = []
+        orig = Figure.savefig
+
+        def spy(fig, path, *a, **k):
+            ax = fig.axes[0]
+            seen.append((ax.get_xlim(), ax.get_ylim(), len(ax.texts)))
+            return orig(fig, path, *a, **k)
+        Figure.savefig = spy
+        self.addCleanup(lambda: setattr(Figure, "savefig", orig))
+        t = np.linspace(-0.01, 0, 500)
+        ts = np.linspace(-0.3, 0.2, 500)
+        for slave_on in (True, False):                      # 輔沒觸發（沒資料）那張刻度也要一樣
+            w = {("8208HD", 8): (t, np.where(t > -0.002, 1.8, 0.0))}
+            if slave_on:
+                w[("6104B", 1)] = (ts, np.where(ts > -0.05, 3.3, 0.0))
+            FG.combined_png(w, {"8208HD": [(8, "RSTn")], "6104B": [(1, "VIN")]}, {}, "6104B", "8208HD",
+                            os.path.join(tempfile.mkdtemp(), "c.png"), xlim=(-0.1, 0.0), ylim=(-0.2, 4.0))
+        self.assertEqual(seen[0][:2], seen[1][:2])
+        self.assertEqual(seen[0][0], (-100.0, 0.0))
+        self.assertEqual(seen[0][2], 2)                     # 每條線各一個標籤
+
+
+class ReadBackTriggerTest(unittest.TestCase):
+    """12-04「做一個讀回儀器設定，因為會人工設好」：觸發通道／準位／斜率也讀回；頂列有按鈕"""
+    def test_trigger_readback(self):
+        from scope_wave_saver import gui as G
+        a = G.WaveSaverUI(demo=True, settings=os.path.join(tempfile.mkdtemp(), "s.json"))
+        self.addCleanup(lambda: a.destroy())
+        a.geometry("1920x1080")
+        a.update()
+
+        class Dev:
+            r = {"TIME_DIV?": "1E-3", "TRIG_DELAY?": "5E-3", "TRIG_SELECT?": "TRSE EDGE,SR,C1,HT,OFF",
+                 "C1:TRIG_LEVEL?": "C1:TRLV 0.45 V", "C1:TRIG_SLOPE?": "C1:TRSL NEG"}
+
+            def q(self, c):
+                return self.r.get(c.strip(), "0")
+        puts = []
+        a._read_hv(G.MASTER_DEF, Dev(), puts)
+        for f in puts:
+            f()
+        self.assertEqual(a.v["trig_src"].get().split()[0], "C1")
+        self.assertEqual(a.v["trig_level"].get(), "0.45")
+        self.assertEqual(a.v["trig_slope"].get(), "NEG")
+        btns = []
+
+        def walk(w):
+            for c in w.winfo_children():
+                if c.winfo_class() == "TButton" and str(c.cget("text")) == "⇩ 讀回儀器設定":
+                    btns.append(c)
+                walk(c)
+        walk(a)
+        self.assertGreaterEqual(len(btns), 1)
+        self.assertTrue(any(b.winfo_ismapped() and b.winfo_height() > 10 for b in btns))
+
+
+class PretrigTest(unittest.TestCase):
+    """12-04 實機：輔 50 ms/div、Delay 0.719 s → arm 後要等 0.969 s 收滿觸發前資料才啟動 ARB"""
+    def test_pretrig(self):
+        from scope_wave_saver.capture import pretrig_s
+
+        class L:
+            def __init__(self, td, dl):
+                self.r = {"TIME_DIV?": str(td), "TRIG_DELAY?": str(dl)}
+
+            def q(self, c):
+                return self.r[c]
+        self.assertAlmostEqual(pretrig_s(L(0.05, 0.719)), 0.969)
+        self.assertAlmostEqual(pretrig_s(L(0.001, 0.00508)), 0.01008)
+        self.assertEqual(pretrig_s(L(0.01, -0.06)), 0.0)

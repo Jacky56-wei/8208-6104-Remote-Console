@@ -111,7 +111,9 @@ def pretrig_s(link):
         raise
     except Exception:  # noqa: BLE001
         return 0.0
-    return min(max(5.0 * td + dl, 0.0), 10.0 * td) if td > 0 else 0.0
+    # 12-04 實機：輔 50 ms/div、Delay 0.719 s（觸發點在畫面右邊外面）→ 觸發前要先收滿 0.969 s；
+    # 以前上限卡在 10 格（0.5 s），ARB 太早啟動 → 輔 7 次只觸發 3 次。改成照實際的觸發前長度（最多 30 s）
+    return min(max(5.0 * td + dl, 0.0), 30.0) if td > 0 else 0.0
 
 
 def wait_trig(link, timeout_s, stop_evt=None):
@@ -308,6 +310,42 @@ class Capture:
         else:
             idx = (seq - 1) % ns
         return idx, T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
+
+    def _combo_limits(self, ms, ss, waves):
+        """合併圖整輪固定的 (xlim s, ylim V)：
+        時間 = 兩台示波器設定的畫面（LeCroy：中心 = -TRIG_DELAY、寬 10 格）聯集；
+        電壓 = 這輪所有 case 的 ARB 最高電壓 × 1.1（沒有 ARB → 第一張的最大值），取 0.5 V 整數倍"""
+        wins = []
+        for ln in (ms, ss):
+            try:
+                td = _num(ln.q("TIME_DIV?")) or 0.0
+                dl = _num(ln.q("TRIG_DELAY?")) or 0.0
+            except Disconnected:
+                raise
+            except Exception:  # noqa: BLE001
+                continue
+            if td > 0:
+                wins.append((-dl - 5 * td, -dl + 5 * td))
+        xl = (min(a for a, _b in wins), max(b for _a, b in wins)) if wins else None
+        top = 0.0
+        if self._arb_on():
+            try:
+                from . import arbtpl as T
+                for x in self.cfg["arb"]["chans"]:
+                    ns = T.n_sweep(x["tpl"], x["p"])
+                    for idx in range(max(ns, 1)):
+                        top = max(top, _arb_levels(T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx if ns else None))[2])
+            except Exception:  # noqa: BLE001
+                top = 0.0
+        if top <= 0:
+            units = self.cfg.get("units") or {}
+            vals = [float(np.max(w[1])) for (m, ch), w in waves.items()
+                    if (units.get(m) or {}).get(ch, "V") != "A" and len(w[1])]
+            top = max(vals) if vals else 1.0
+        yl = (-0.2, max(1.0, float(np.ceil(top * 1.1 / 0.5) * 0.5)))
+        self.log(f"合併圖固定刻度：時間 {xl[0] * 1e3:.2f}～{xl[1] * 1e3:.2f} ms、電壓 {yl[0]:g}～{yl[1]:g} V" if xl
+                 else f"合併圖固定刻度：電壓 {yl[0]:g}～{yl[1]:g} V（時間讀不到 → 依資料）")
+        return xl, yl
 
     def _case_of(self, seq):
         """第 seq 次跑的是哪個 case → {"case_idx", "case_txt"}（沒有 ARB／全部一起掃 → 空）"""
@@ -822,8 +860,11 @@ class Capture:
         try:                                       # 12-04：主＋輔疊同一張（報告 Power On 圖）＋各通道最後 25 % 平均（Test Result 表）
             de0 = ((arb_info or {}).get("channels") or [{}])[0]
             ttl = f"#{seq}　" + (de0.get("case_label") or "") + f"　{t_trig:%H:%M:%S}"
+            if getattr(self, "_combo_lim", None) is None:     # 整輪固定刻度（12-04：「每張圖位置不一樣」）
+                self._combo_lim = self._combo_limits(ms, ss, waves)
             FG.combined_png(waves, c["chans"], c.get("units") or {}, ss.model, ms.model,
-                            os.path.join(folder, f"{pre}波形_合併.png"), title=ttl)
+                            os.path.join(folder, f"{pre}波形_合併.png"), title=ttl,
+                            xlim=self._combo_lim[0], ylim=self._combo_lim[1])
             files.append(os.path.join(folder, f"{pre}波形_合併.png"))
             means = FG.tail_means(waves, c["chans"])
         except Exception as e:  # noqa: BLE001

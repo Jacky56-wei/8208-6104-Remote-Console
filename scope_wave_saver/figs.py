@@ -92,42 +92,91 @@ COMBO_COLORS = {"VIN": "#E0457B", "VBUS": "#8250DF", "BUSPG": "#3BB273", "IBUS":
                 "NFCORE": "#CF222E", "RSTn": "#F2A100"}
 
 
-def combined_png(waves, chans, units, slave, master, path, title=""):
-    """主＋輔全部通道疊在同一張（同人工報告的 Power On 圖）：同一時間軸（觸發 = 0），電壓左軸、電流（A）右軸；
+def _spread(ys, lo, hi, gap):
+    """標籤 y 位置：照原本高低排、彼此至少隔 gap、不超出 lo～hi（12-04 使用者：「label 全在一起看不出來」）"""
+    order = sorted(range(len(ys)), key=lambda i: ys[i])
+    out = [0.0] * len(ys)
+    prev = lo - gap
+    for i in order:
+        prev = max(ys[i], prev + gap)
+        out[i] = prev
+    over = prev - hi
+    if over > 0:                                         # 頂到上面 → 整串往下推，再由上往下保持間距
+        nxt = hi + gap
+        for i in reversed(order):
+            nxt = min(out[i], nxt - gap)
+            out[i] = nxt
+    return out
+
+
+def combined_png(waves, chans, units, slave, master, path, title="", xlim=None, ylim=None):
+    """主＋輔全部通道疊在同一張（同人工報告的 Power On 圖）：同一時間軸（觸發 = 0）。
+    12-04 使用者：「刻度一樣有錯位」「並非每張圖都一樣位置」「label 要調整好位置」→
+    · xlim（s）／ylim（V）由呼叫端給整輪固定值，每張圖刻度、位置都一樣（沒給才依資料）
+    · 每條線的名稱標在右邊、上下錯開＋引線，不再擠成一團；電流（A）另放下面小圖
     畫面超過 2 s → 時間用 s，否則 ms。"""
     rows = [(m, ch, nm) for m in (slave, master) for ch, nm in chans.get(m, []) if (m, ch) in waves]
     if not rows:
         return None
-    span = max(float(np.max(waves[(m, ch)][0]) - np.min(waves[(m, ch)][0])) for m, ch, _ in rows)
-    k, unit = (1.0, "s") if span > 2.0 else (1e3, "ms")
-    fig = _fig(9.0, 4.2)
-    ax = fig.add_subplot(111)
-    axi = None
+    if xlim:
+        x0, x1 = float(xlim[0]), float(xlim[1])
+    else:
+        x0 = min(float(np.min(waves[(m, ch)][0])) for m, ch, _ in rows)
+        x1 = max(float(np.max(waves[(m, ch)][0])) for m, ch, _ in rows)
+    k, unit = (1.0, "s") if (x1 - x0) > 2.0 else (1e3, "ms")
+    has_a = any((units.get(m) or {}).get(ch, "V") == "A" for m, ch, _ in rows)
+    fig = _fig(9.0, 4.6)
+    if has_a:
+        gs = fig.add_gridspec(2, 1, height_ratios=[4, 1], hspace=0.08)
+        ax, axi = fig.add_subplot(gs[0]), None
+        axi = fig.add_subplot(gs[1], sharex=ax)
+    else:
+        ax, axi = fig.add_subplot(111), None
+    labs = []
     for i, (m, ch, nm) in enumerate(rows):
-        t, y = _decimate(*waves[(m, ch)])
+        t, y = waves[(m, ch)]
+        t, y = np.asarray(t, float), np.asarray(y, float)
+        sel = (t >= x0) & (t <= x1)
+        if not np.any(sel):
+            continue
+        t, y = _decimate(t[sel], y[sel])
         u = (units.get(m) or {}).get(ch, "V")
         col = COMBO_COLORS.get(nm, COLORS[i % len(COLORS)])
-        lab = f"{nm}（{'輔' if m == slave else '主'} C{ch}）"
-        if u == "A":
-            axi = axi or ax.twinx()
-            axi.plot(t * k, y, lw=0.6, color=col, alpha=0.35, label=lab + " A")   # 電流雜訊大 → 淡一點，不蓋住電壓
+        if u == "A" and axi is not None:
+            axi.plot(t * k, y, lw=0.6, color=col, alpha=0.6)
+            axi.text(0.995, 0.92, f"{nm} (A)", transform=axi.transAxes, ha="right", va="top", fontsize=7, color=col)
         else:
-            ax.plot(t * k, y, lw=1.0, color=col, label=lab)
-    ax.axvline(0, color="#9A6700", lw=0.6, ls="--")
-    ax.set_xlabel(f"時間 ({unit})　觸發 = 0", fontsize=8)
+            ax.plot(t * k, y, lw=1.0, color=col)
+            n = max(1, len(y) // 20)
+            labs.append((f"{nm}（{'輔' if m == slave else '主'}）", col, float(t[-1] * k), float(np.median(y[-n:]))))
+    ax.set_xlim(x0 * k, x1 * k)
+    if ylim:
+        ax.set_ylim(float(ylim[0]), float(ylim[1]))
+    for a in (ax, axi):
+        if a is None:
+            continue
+        a.axvline(0, color="#9A6700", lw=0.6, ls="--")
+        a.grid(alpha=0.25)
+        a.tick_params(labelsize=7)
     ax.set_ylabel("V", fontsize=8)
-    ax.grid(alpha=0.25)
-    ax.tick_params(labelsize=7)
-    hs, ls = ax.get_legend_handles_labels()
     if axi is not None:
         axi.set_ylabel("A", fontsize=8)
-        axi.tick_params(labelsize=7)
-        h2, l2 = axi.get_legend_handles_labels()
-        hs, ls = hs + h2, ls + l2
-    ax.legend(hs, ls, fontsize=6.5, ncol=6, loc="upper center", bbox_to_anchor=(0.5, -0.14), frameon=False)
+        axi.set_xlabel(f"時間 ({unit})　觸發 = 0", fontsize=8)
+        for lb in ax.get_xticklabels():
+            lb.set_visible(False)
+    else:
+        ax.set_xlabel(f"時間 ({unit})　觸發 = 0", fontsize=8)
+    if labs:
+        lo, hi = ax.get_ylim()
+        ys = _spread([min(max(y, lo), hi) for *_a, y in labs], lo, hi, (hi - lo) * 0.075)
+        for (txt, col, xe, ye), yl in zip(labs, ys):
+            ax.annotate(txt, xy=(xe, min(max(ye, lo), hi)), xycoords="data",
+                        xytext=(1.012, (yl - lo) / (hi - lo)), textcoords="axes fraction",
+                        fontsize=6.8, color=col, va="center", ha="left", annotation_clip=False,
+                        arrowprops=dict(arrowstyle="-", color=col, lw=0.5, alpha=0.7, shrinkA=0, shrinkB=0))
     if title:
         ax.set_title(title, fontsize=9, loc="left")
-    fig.subplots_adjust(left=0.07, right=0.94 if axi is not None else 0.98, top=0.92, bottom=0.30)
+    fig.subplots_adjust(left=0.07, right=0.84, top=0.92, bottom=0.11)
     fig.savefig(path)
     return path
 

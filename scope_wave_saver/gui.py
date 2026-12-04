@@ -231,6 +231,11 @@ class WaveSaverUI(tk.Tk):
         self.btn_go.pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="⛔ N6705 安全中止", style="Stop.TButton", width=16, command=self.psu_abort).pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="📷 存上下實圖", width=13, command=lambda: self.do_save()).pack(side="left", padx=(0, 6))
+        # 12-04 使用者：「做一個讀回儀器設定，因為會人工設好」→ 頂列也放一顆；開始擷取前也會自動讀回一次
+        b_rd = ttk.Button(bar, text="⇩ 讀回儀器設定", width=14, command=lambda: self.read_hv())
+        b_rd.pack(side="left", padx=(0, 6))
+        self.Tip(b_rd, "兩台示波器目前的設定讀回 UI：主／輔 T/div、Delay，主觸發通道／準位／斜率，各通道 V/div／Offset"
+                       "（擷取後照這組還原，不做 Auto scale）。按 ▶ 開始時也會先自動讀回一次，人工在示波器上調好的不會被蓋掉。")
         self.btn_html = ttk.Button(bar, text="📄 匯出 HTML", width=13, state="disabled", command=self.export_html)
         self.btn_html.pack(side="left", padx=(0, 6))
         self._last_run = ""
@@ -1169,7 +1174,7 @@ class WaveSaverUI(tk.Tk):
         self._sv("trig_mode", "SINGLE")
         b = ttk.Button(sf, text="⤒ 套用到兩台", style="U.Small.TButton", command=self.write_trigger)
         b.pack(side="left", padx=(14, 0))
-        b2 = ttk.Button(sf, text="⇩ 讀回兩台", style="U.Small.TButton", command=self.read_hv)
+        b2 = ttk.Button(sf, text="⇩ 讀回儀器設定", style="U.Small.TButton", command=self.read_hv)
         b2.pack(side="left", padx=(6, 0))
         self.Tip(b2, "示波器目前的時基（T/div、Delay）讀回填進這裡，兩台各通道 V/div／Offset 記住（強制擷取後還原成這組，不做 Auto scale）。"
                      "開程式連上時也會自動讀一次")
@@ -1278,9 +1283,11 @@ class WaveSaverUI(tk.Tk):
                 + f"　｜　主 {self.v['tdiv'].get()} s/div  Delay {self.v['delay'].get()} s"
                 + f"　輔 {self.v['tdiv_s'].get()} s/div  Delay {self.v['delay_s'].get()} s")
 
-    def _read_hv(self, m, dev):
-        """示波器目前的 H/V → UI：V/div／Offset 記在 self.scope_vhold[m]（強制擷取後還原）；主、輔各自的 T/div、Delay 填進 ③"""
+    def _read_hv(self, m, dev, puts=None):
+        """示波器目前的設定 → UI：V/div／Offset 記在 self.scope_vhold[m]（強制擷取後還原）；主、輔各自的 T/div、Delay，
+        主的觸發通道／準位／斜率填進 ③。puts=list → UI 更新先收著（開始擷取前同步讀回用），否則丟給 q_ui"""
         from . import settings as ST
+        post = puts.append if puts is not None else (lambda f: self.q_ui.put(("call", f)))
         units = {i + 1: "A" for i, nm in enumerate(NAMES[m]) if nm in UNIT_A}
         rows = [r for r in ST.read_vdiv(dev.q, m, units) if r.get("vdiv")]
         if not hasattr(self, "scope_vhold"):
@@ -1296,9 +1303,52 @@ class WaveSaverUI(tk.Tk):
                 self.v[kt].set(f"{td:g}")
                 if dl is not None:
                     self.v[kd].set(f"{dl:g}")
-            self.q_ui.put(("call", put))
+            post(put)
             msg = f"H {td:g} s/div、Delay {dl if dl is not None else '?'} s；" + msg
+        if m == self.master_model.get():
+            try:
+                sel = str(dev.q("TRIG_SELECT?")).upper()
+                mt = re.search(r"\bC(\d)\b", sel)
+                if mt:
+                    c = int(mt.group(1))
+                    lv = ST._num(dev.q(f"C{c}:TRIG_LEVEL?"))
+                    sl = ST.slope_q(dev.q, c)
+
+                    def put_t(c=c, lv=lv, sl=sl):
+                        src = next((x for x in self._trig_srcs() if x.split()[0] == f"C{c}"), None)
+                        if src:
+                            self.v["trig_src"].set(src)
+                        if lv is not None:
+                            self.v["trig_level"].set(f"{lv:g}")
+                        if sl in ("POS", "NEG", "EITHER"):
+                            self.v["trig_slope"].set(sl)
+                            self._trig_slope_user = True
+                    post(put_t)
+                    msg = f"觸發 C{c} {sl} {lv if lv is not None else '?'} V；" + msg
+            except Exception:  # noqa: BLE001
+                pass
         return True, msg
+
+    def _trig_srcs(self):
+        return [f"C{i + 1}  {n}" for i, n in enumerate(NAMES[MASTER_DEF])]
+
+    def _read_back_now(self):
+        """▶ 開始前：同步讀回兩台目前設定 → 立刻套進 UI（人工在示波器上調好的才不會被 UI 舊值蓋掉）"""
+        puts = []
+        for m in (MASTER_DEF, SLAVE_DEF):
+            ln = self.links.get(m)
+            if ln is None or not getattr(ln, "up", False):
+                continue
+            try:
+                ok, msg = ln.call(lambda d, m=m: self._read_hv(m, d, puts))
+                self.log(f"▶ 開始前讀回 {m}：{msg}")
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ 開始前讀回 {m} 失敗：{type(e).__name__}: {e}")
+        for f in puts:
+            try:
+                f()
+            except Exception:  # noqa: BLE001
+                pass
 
     def read_hv(self):
         """⇩ 讀回兩台：示波器目前 H/V → UI（T/div、Delay、記住各通道 V/div）"""
@@ -2248,6 +2298,7 @@ class WaveSaverUI(tk.Tk):
         from .capture import Capture
         if self.cap is not None and self.cap.running:
             return
+        self._read_back_now()
         self.autosave()
         cfg = self._capture_cfg(count)
         if arb:
