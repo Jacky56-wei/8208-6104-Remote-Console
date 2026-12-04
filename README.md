@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.022 ARB 下載後切 VOLT:MODE ARB（2026-12-04 本機：+309 Cannot initiate … FIXed mode，26 個 case 一個都沒跑）
+
+- 現象：Test ID 3（VIN 3.3 V）開始前認碟 OK，第一個 case 就停：`+309,"Cannot initiate, voltage and current in FIXed mode; No transient has been configured for group 3."`，N6705 安全中止、0／26。
+- 原因：`u2core.arbmodule.download` 只下 ARB 參數（ARB:FUNC:TYPE／SHAP、形狀、ARB:COUN…），沒下 `[SOUR:]VOLT:MODE ARB`；通道還在 FIXed（電源手動 `set_dc` 會設 `VOLT:MODE FIX`、或前面板 DC）時 `INIT:TRAN` 就失敗。
+- 修正（`n6705.download`）：下載完補 `VOLT:MODE ARB,(@ch)`（電流 ARB → `CURR:MODE ARB`），再讀 `SYST:ERR?`；模擬 N6705 也照實機：沒切 ARB 就 INIT → 回 +309。
+- 測試：`test_real_default.ArbModeTest`（電源手動設過 FIX → 下載 → 啟動不再 +309；舊流程重現 +309）；`tests` 109 passed、`gui_smoke_simple` 8 passed。**實機未驗證。**
+- All in Test（`u2core.arbmodule`）也沒下 `VOLT:MODE ARB`，那邊的 ARB 頁若通道在 FIXed 會一樣失敗，另外處理。
+
 ## 0.021 N6705 每 11 秒斷線一次：改成逐一偵測有模組的通道（2026-12-04 本機）
 
 - 現象：N6705 連上約 11 秒就 `VI_ERROR_TMO` → 斷線 → 重連 → 再 11 秒斷線，一直循環，ARB 跑不了。紀錄每次都寫「模組通道：CH1、CH2、CH3、CH4」、模組型號是空的。
