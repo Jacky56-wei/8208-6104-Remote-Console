@@ -49,8 +49,9 @@ def open_relay(S):
 
 
 def cycle(relay, state, log=print, stop_evt=None, off_s=OFF_S, drop_s=DROP_S, boot_s=BOOT_S, settle_s=SETTLE_S,
-          poll_s=POLL_S, sleep=time.sleep, now=time.monotonic):
+          poll_s=POLL_S, sleep=time.sleep, now=time.monotonic, during_off=None):
     """用繼電器重開測試主機一次。state() → "ok"／"lost"／"off"（u2core.pclink.linux_state）。
+    during_off()：主機斷電期間要做的事（12-04：DUT VIN 也斷電再上電，SSD 才會真的 POR）；做完才拉低開機。
     → (成功, 說明)。任何情況下結束前都會把 PS_ON# 拉回開機。"""
     def stopped():
         return stop_evt is not None and stop_evt.is_set()
@@ -59,6 +60,13 @@ def cycle(relay, state, log=print, stop_evt=None, off_s=OFF_S, drop_s=DROP_S, bo
     try:
         log(f"⏻ 測試主機重開：PS_ON# 放開（{relay.desc() if hasattr(relay, 'desc') else 'USB 繼電器'}）")
         relay.host(False)
+        if during_off is not None:
+            try:
+                msg = during_off()
+                if msg:
+                    log(msg)
+            except Exception as e:  # noqa: BLE001
+                log(f"⚠ 主機斷電期間 DUT 上下電失敗：{type(e).__name__}: {e}")
         while True:                                   # 停 off_s（看到斷線也至少停 off_s）
             dt = now() - t0
             if stopped():

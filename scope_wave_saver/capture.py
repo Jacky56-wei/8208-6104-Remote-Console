@@ -576,7 +576,10 @@ class Capture:
         fn = (self.cfg.get("nvme") or {}).get("reboot")
         if prog:
             prog("nvme", msg="rescan 認不到 → PS_ON 繼電器重開測試主機")
+        dut = self._dut_cycle_fn() if self._arb_on() and self.psu is not None else None
         try:
+            ok, msg = fn(self.log, self.stop_evt, during_off=dut) if dut is not None else fn(self.log, self.stop_evt)
+        except TypeError:                                    # 舊的 reboot 函式不收 during_off
             ok, msg = fn(self.log, self.stop_evt)
         except Exception as e:  # noqa: BLE001
             ok, msg = False, f"測試主機重開失敗：{type(e).__name__}: {e}"
@@ -589,6 +592,31 @@ class Capture:
             self.log(f"{'✓' if r2.get('result') == NV.OK else '⚠'} 第 {seq} 次：重開測試主機後認碟 {r2.get('result')}"
                      f"　找到 {r2.get('found', 0)} 顆　link {r2.get('link') or '—'}")
         return {"ok": True, "msg": msg, "res": r2}
+
+    def _dut_cycle_fn(self):
+        """12-04 實機 Test ID 10：80 % VIN 掉碟後，只重開主機（SSD 一直有電、沒 POR）之後每個 case 都認不到。
+        → 主機斷電期間 DUT VIN 也放電到 0 V、停 1 s，再回到這個 case 結束時的電壓，SSD 跟主機一起重新開機。"""
+        from . import n6705 as N
+        chans = [int(x["ch"]) for x in (self.cfg.get("arb") or {}).get("chans") or []]
+        if not chans:
+            return None
+
+        def run():
+            out = []
+            for ch in chans:
+                back = self._arb_end.get(ch)
+                if back is None:
+                    continue
+                try:
+                    vt = self.psu.call(lambda d, ch=ch: N.discharge(d, ch, 0.1 * max(back, 0.5), hold_s=1.0))[0]
+                    vb = self.psu.call(lambda d, ch=ch, back=back: N.set_dc(d, ch, back, output=True))
+                    out.append(f"CH{ch} 放電到 {vt if vt is None else f'{vt:.3f}'} V、停 1 s → 回到 {back:g} V"
+                               + (f"（讀回 {vb:.3f} V）" if vb is not None else ""))
+                    self._arb_end[ch] = back
+                except Exception as e:  # noqa: BLE001
+                    out.append(f"CH{ch} 上下電失敗：{e}")
+            return ("⏬ 主機斷電期間 DUT 也上下電：" + "；".join(out)) if out else ""
+        return run
 
     def _nvme_precheck(self, n_tot=0):
         """2026-12-02 使用者：「每個 test case 跑前後都會認碟 PASS，再跑下個 test case?」→「開始前先認碟」。
