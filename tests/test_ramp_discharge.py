@@ -34,9 +34,9 @@ def _run(cases, nvme=True):
     psu.call(lambda d: (d.w("VOLT 3.3,(@3)"), d.w("OUTP ON,(@3)")))      # 跟實機一樣：手動先開在 3.3 V
     p = {"vin": "3.3", "t1": "1.65", "dir": "上+下"}
     cfg = dict(count=len(cases), trig_timeout_s=0, base=tempfile.mkdtemp(), prefix="r",
-               chans={"8208HD": [(8, "VIN")], "6104B": [(1, "RSTn")]},
+               chans={"8208HD": [(8, "RSTn")], "6104B": [(1, "VIN")]},
                fmt={"png": True, "trc": False, "csv": False, "npz": False}, legend="",
-               trig={"src": "C8", "level": 1.65, "slope": "EITHER"}, trig_text="",
+               trig={"src": "C8", "level": 0.9, "slope": "EITHER"}, trig_text="",
                nvme=({"on": True, "sim": True, "host": "sim", "auto": True, "settle_s": "0.1", "timeout_s": "1",
                       "retries": "0", "wait_s": 0.1, "gate": True, "gate_s": 2, "sim_seq": "ok", "pre": False}
                      if nvme else None),

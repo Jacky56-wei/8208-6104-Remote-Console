@@ -9,6 +9,13 @@
 
 ## 更新紀錄
 
+## 0.028 接線改回主 C8 RSTn／輔 C1 VIN；PS_ON 放開 5 秒就開機（2026-12-04 使用者：「主 CH8 改回 RSTN；Slave ch1 改回 VIN」「USB relay … 改為 5 秒開機」）
+
+- `rails.NAMES`：主 8208HD C8 = **RSTn**（主觸發，預設準位 0.9 V）、輔 6104B C1 = **VIN**；`rails.TRIG_NAME = "RSTn"`。上午存的「C8  VIN 1.65 V」設定讀回自動變「C8  RSTn 0.9 V」（通道換了訊號 → 準位改新訊號標稱的 50 %）。觸發改到 VIN／VBUS 時準位跟 ARB 電壓走的功能保留。
+- `hostpower`：PS_ON# 放開 5 s 就拉低開機（不再等 pclink 偵測斷線）；開機後照樣要看到「斷線 → 連上」才算完成。
+- 模擬：DUT UVLO 照 ARB 最高電壓等比例（3.3 V 的 M.2 也模擬得起來）。
+- 測試：`test_trig_vin.py` 改成新接線（含舊設定轉換）；130 passed、gui_smoke_simple OK。
+
 ## 0.027 PS_ON 重開：要先看到斷線再連上才算開機完成（2026-12-04 本機）
 
 - 實機兩次 PS_ON 重開：繼電器（USBRelay1 序號 959BI，CH1、NC）放開 40 s 內 pclink 一直顯示已連線（斷線偵測要 1 分多鐘），拉低後 35 s 才看到斷線，緊接著又短暫顯示已連線 → 被當成「開機完成」，馬上 rescan 失敗（主機其實 12:16:55 之後才連回）。

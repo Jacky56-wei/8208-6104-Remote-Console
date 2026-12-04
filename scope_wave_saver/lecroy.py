@@ -471,9 +471,12 @@ def sim_arb_waves(tp, vp, rng=None, t0=-2e-3, t1=8e-3, n=10000, trig=None):
     T = float(tp[-1]) if len(tp) else 0.0
     g_t = np.arange(0.0, T + 2e-6, 2e-6) if T > 0 else np.array([0.0, 2e-6])
     g_v = np.interp(g_t, tp, vp) if len(tp) else np.zeros_like(g_t)
-    st = bool(g_v[0] >= VIN_ON)
+    top = float(np.max(np.abs(vp))) if len(vp) else 12.0
+    k_uv = min(1.0, top / 12.0) if top > 0 else 1.0        # 12-04：3.3 V（M.2）也要模擬得起來 → UVLO 照比例
+    v_on, v_off = VIN_ON * k_uv, VIN_OFF * k_uv
+    st = bool(g_v[0] >= v_on)
     edges, cur = [], st
-    hi, lo = g_v >= VIN_ON, g_v < VIN_OFF
+    hi, lo = g_v >= v_on, g_v < v_off
     for i in np.flatnonzero(hi | lo):
         if not cur and hi[i]:
             cur = True

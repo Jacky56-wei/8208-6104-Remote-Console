@@ -8,10 +8,10 @@ MODELS = (SLAVE_DEF, MASTER_DEF)
 ROLE = {MASTER_DEF: "主", SLAVE_DEF: "輔"}
 NCH = {"8208HD": 8, "6104B": 4}
 # 預設 bus name（示波器實際接線）
-# 2026-12-04 使用者：「主 ch8 改 VIN 當 trigger，slave ch1 改為 RSTn」→ 主 C8 = VIN（主觸發）、輔 C1 = RSTn
-NAMES = {"8208HD": ["CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "VIN"],
-         "6104B": ["RSTn", "VBUS", "BUSPG", "IBUS"]}
-TRIG_NAME = "VIN"                 # 主觸發訊號（預設觸發通道 = 主機上這個名字的通道）
+# 2026-12-04 上午改過主 C8 = VIN、輔 C1 = RSTn；中午使用者：「主 CH8 改回 RSTN；Slave ch1 改回 VIN」→ 回到原本接線
+NAMES = {"8208HD": ["CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn"],
+         "6104B": ["VIN", "VBUS", "BUSPG", "IBUS"]}
+TRIG_NAME = "RSTn"                # 主觸發訊號（預設觸發通道 = 主機上這個名字的通道）
 # 列表列序（與示波器 CH 編號分開，只看訊號名）：VIN, VBUS, IBUS, BUSPG，再 CORE … RSTn
 SIGNAL_ORDER = ("VIN", "VBUS", "IBUS", "BUSPG",
                 "CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn")
