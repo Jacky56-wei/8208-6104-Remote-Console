@@ -15,9 +15,11 @@ from __future__ import annotations
 import csv
 import datetime as _dt
 import glob
+import html
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 
@@ -191,6 +193,90 @@ def _cases(run_dir, caps, s_rows, col, t_rows):
     return out
 
 
+RAMP_RE = re.compile(r"t1\s*([\d.]+)\s*ms\s*Ramp\s*(up|down)", re.I)
+
+
+def _power_seq(run_dir, caps, s_rows, col, info, img_src):
+    """2026-12-04 使用者貼人工報告（Power Sequence：左邊 CH／rail 名＋t1 清單，右邊每個 t1 一張 Power On、一張 Power Off）
+    →「改為上下圖合在一起」→「這個 UI 內 Test ID report 都改這樣子，因為訊號都量一樣，但 test case 要變動」：
+    每個 Test ID 報告都加一段總表：上面是通道對照（兩台示波器量的訊號都一樣），下面每個 test case 一列，
+    放那一次的兩台實圖（輔上／主下合成一張 畫面_上下.png）＋觸發方式＋認碟。
+      · Test ID 3（Voltage ramp）：每個 t1 一列，Power On（Ramp up）／Power Off（Ramp down）並排（同人工報告）
+      · 其他 Test ID（5／10／11／12／自訂 ARB）：每個 case 一列（Case 名稱照該 Test ID 的定義），一欄實圖
+    → HTML 片段（write_summary 的 extra_html；不改共用 CSS，只用既有的 table／figure.tblimg）；沒有實圖可放 → ""。"""
+    from .rails import NAMES, MASTER_DEF, SLAVE_DEF
+    items, vin, tname = [], "", ""
+    for js in caps:
+        seq = js.get("seq")
+        if seq is None:
+            continue
+        ch = ((js.get("arb") or {}).get("channels") or [{}])[0]
+        folder = next((d for d in glob.glob(os.path.join(run_dir, f"{int(seq):04d}_*")) if os.path.isdir(d)), None)
+        img = os.path.join(folder, f"{int(seq):04d}_畫面_上下.png") if folder else ""
+        row = next((r for r in s_rows if col(r, "序號") == str(seq)), [])
+        nv = js.get("nvme") or {}
+        tname = tname or ch.get("template_name", "")
+        if not vin:
+            mv = re.search(r"vin=([\d.]+)", col(row, "ARB 參數") or "")
+            vin = mv.group(1) if mv else ""
+        label = _uniq_join((f"Case {ch['case']}" if ch.get("case") else "", ch.get("case_label", ""), ch.get("sweep", "")))
+        items.append({"seq": seq, "case": ch.get("case"), "label": str(ch.get("case_label", "")), "full": label or f"#{seq}",
+                      "img": img if img and os.path.isfile(img) else None, "how": col(row, "觸發方式"),
+                      "nv": nv.get("result", "")})
+    if not items or not any(it["img"] for it in items):
+        return ""
+    e = html.escape
+    nmax = max(len(NAMES[MASTER_DEF]), len(NAMES[SLAVE_DEF]))     # 通道對照：一台一列（同人工報告左邊的 CH1–CH8 表，橫著放）
+
+    def ch_row(m, role):
+        cells = "".join(f"<td>C{i + 1}　<b>{e(n)}</b></td>" for i, n in enumerate(NAMES[m]))
+        return f"<tr><td>{role} {m}</td>{cells}{'<td></td>' * (nmax - len(NAMES[m]))}</tr>"
+    ch_tbl = ("<div class='tw'><table><thead><tr><th>示波器</th>" + "".join(f"<th>CH{i + 1}</th>" for i in range(nmax))
+              + f"</tr></thead><tbody>{ch_row(SLAVE_DEF, '輔')}{ch_row(MASTER_DEF, '主')}</tbody></table></div>")
+
+    def cell(its, label):
+        if not its:
+            return "<td>—</td>"
+        parts = []
+        for it in its:
+            cap_ = f"#{it['seq']}　{e(it['how'] or '')}" + (f"　認碟 {e(it['nv'])}" if it["nv"] else "")
+            if it["img"]:
+                parts.append(f"<figure class='tblimg'><img style='width:100%' src='{img_src(it['img'])}' alt='{e(label)} #{it['seq']}'>"
+                             f"<figcaption>{cap_}</figcaption></figure>")
+            else:
+                parts.append(f"<div>{cap_}（沒有實圖）</div>")
+        return "<td>" + "".join(parts) + "</td>"
+
+    def nvcell(its):
+        txt = "、".join(f"#{it['seq']} {it['nv']}" for it in its if it["nv"])
+        bad = any(it["nv"] and it["nv"] != "OK" for it in its)
+        return f"<td class='{'fail' if bad else ('pass' if txt else '')}'>{e(txt) or '—'}</td>"
+
+    ramp = {}
+    for it in items:
+        m = RAMP_RE.search(it["label"])
+        if m:
+            ramp.setdefault(float(m.group(1)), {"up": [], "down": []})[m.group(2).lower()].append(it)
+    head = "Power Sequence" + (f" · {e(tname)}" if tname else "") + (f"（VIN {e(vin)} V）" if vin else "")
+    if ramp and sum(len(v["up"]) + len(v["down"]) for v in ramp.values()) == len(items):
+        body = "".join(f"<tr><td>{t:g} ms</td>{cell(v['up'], 'Power On')}{cell(v['down'], 'Power Off')}{nvcell(v['up'])}</tr>"
+                       for t, v in sorted(ramp.items()))
+        tbl = ("<div class='tw'><table><colgroup><col style='width:7%'><col style='width:42%'><col style='width:42%'>"
+               "<col style='width:9%'></colgroup><thead><tr><th>t1</th><th>Power On（Ramp up）· 輔上／主下</th>"
+               "<th>Power Off（Ramp down）· 輔上／主下</th><th>認碟（Ramp up 後）</th></tr></thead>"
+               f"<tbody>{body}</tbody></table></div>")
+    else:                                            # 其他 Test ID：每個 case 一列（重複跑的同一 case 疊在同一格）
+        groups = {}
+        for it in items:
+            groups.setdefault((it["case"], it["label"]), []).append(it)
+        body = "".join(f"<tr><td>{e(its[0]['full'])}</td>{cell(its, its[0]['full'])}{nvcell(its)}</tr>"
+                       for its in groups.values())
+        tbl = ("<div class='tw'><table><colgroup><col style='width:14%'><col style='width:76%'><col style='width:10%'>"
+               "</colgroup><thead><tr><th>Test case</th><th>實圖 · 輔上／主下</th><th>認碟</th></tr></thead>"
+               f"<tbody>{body}</tbody></table></div>")
+    return f"<h2>{head}</h2>{ch_tbl}{tbl}"
+
+
 def build(run_dir, out=None, log=None):
     """run 資料夾 → 報告.html（回傳路徑）。版面用 All in Test 共用的 u2core.htmlreport.write_summary（原樣呼叫，不改格式）。
     每一次擷取（ARB case）一段：實圖、ARB 波形、各通道波形（12-02 使用者後來要求放進來）。"""
@@ -294,9 +380,15 @@ def build(run_dir, out=None, log=None):
     end = _dt.datetime.fromtimestamp(os.path.getmtime(sp)).strftime("%Y-%m-%d %H:%M:%S") if os.path.isfile(sp) else ""
     title = (f"Test ID {info['test_id']} · " if info.get("test_id") else "") + "雙示波器 ＋ N6705 波形擷取"
     cases = _cases(run_dir, caps, s_rows, col, t_rows)
+    try:
+        pseq = _power_seq(run_dir, caps, s_rows, col, info, HR._data_uri)
+    except Exception as e:  # noqa: BLE001
+        pseq = ""
+        if log:
+            log(f"⚠ Power Sequence 總表失敗：{type(e).__name__}: {e}")
     HR.write_summary(out, title, page="Dual Scope ＋ N6705", subtitle=arb.get("name") or "只擷取", verdict=verdict,
                      cards=cards, sections=sections, tables=tables, notes=[r_note] if r_note else [],
-                     header=_header(info, caps, end), embed=True, cases=cases, key_points=kp)
+                     header=_header(info, caps, end), embed=True, cases=cases, key_points=kp, extra_html=pseq)
     if log:
         log(f"📄 HTML 報告 → {out}")
     return out

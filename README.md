@@ -9,6 +9,16 @@
 
 ## 更新紀錄
 
+## 0.029 每個 Test ID 報告都加 Power Sequence 總表（2026-12-04 使用者貼人工報告：「改為上下圖合在一起」「這個 UI 內 Test ID report 都改這樣子，因為訊號都量一樣，但 test case 要變動」）
+
+- HTML 報告新增「Power Sequence · Test ID…（VIN x V）」段落，照人工報告的排法：
+  - Test ID 3（Voltage ramp）：
+  - 通道對照：一台示波器一列（輔 6104B C1–C4、主 8208HD C1–C8），rail 名用工具現在的名稱。
+  - 每個 t1 一列：Power On（Ramp up）／Power Off（Ramp down）各放那一次的兩台實圖（輔上／主下合成一張 `畫面_上下.png`）＋觸發方式；最後一欄是 Ramp up 後的認碟結果。
+  - 其他 Test ID（5／10／11／12／自訂 ARB）：一樣的通道對照，下面每個 test case 一列（Case 名稱照該 Test ID 的定義），一欄實圖＋認碟；同一個 case 跑好幾次就疊在同一格。
+- 用 `u2core.htmlreport.write_summary` 既有的 `extra_html`，只用既有的 table／`figure.tblimg` class，共用 CSS 沒動。
+- 測試：新增 `tests/test_report_power_seq.py`；用實機截圖確認圖片在表格裡正常顯示（每格 42 % 寬）。
+
 ## 0.028 接線改回主 C8 RSTn／輔 C1 VIN；PS_ON 放開 5 秒就開機（2026-12-04 使用者：「主 CH8 改回 RSTN；Slave ch1 改回 VIN」「USB relay … 改為 5 秒開機」）
 
 - `rails.NAMES`：主 8208HD C8 = **RSTn**（主觸發，預設準位 0.9 V）、輔 6104B C1 = **VIN**；`rails.TRIG_NAME = "RSTn"`。上午存的「C8  VIN 1.65 V」設定讀回自動變「C8  RSTn 0.9 V」（通道換了訊號 → 準位改新訊號標稱的 50 %）。觸發改到 VIN／VBUS 時準位跟 ARB 電壓走的功能保留。
