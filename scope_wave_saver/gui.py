@@ -1148,7 +1148,7 @@ class WaveSaverUI(tk.Tk):
                             command=lambda: setattr(self, "_trig_slope_user", True)).pack(side="left", padx=(0, 14))
         tdivs = ["0.0001", "0.0005", "0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.5", "1"]
         # 12-04 使用者：「master:2.0ms;slave:10ms」→ 主、輔各自的時基
-        for tag, kt, kd, dt, dd in (("主", "tdiv", "delay", "0.002", "-0.003"), ("輔", "tdiv_s", "delay_s", "0.01", "-0.03")):
+        for tag, kt, kd, dt, dd in (("主", "tdiv", "delay", "0.002", "-0.003"), ("輔", "tdiv_s", "delay_s", "0.01", "0.03")):
             ttk.Label(sf, text=f"　{tag} T/div").pack(side="left")
             ttk.Combobox(sf, textvariable=self._sv(kt, dt), values=tdivs, width=7).pack(side="left", padx=(2, 0))
             ttk.Label(sf, text="s Delay").pack(side="left")
