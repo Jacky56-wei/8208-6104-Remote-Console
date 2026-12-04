@@ -295,6 +295,27 @@ class Capture:
         except Exception as e:  # noqa: BLE001
             self.log(f"✗ N6705 安全中止失敗：{e} — 請手動按 N6705 Output Off")
 
+    def _arb_build(self, seq, x):
+        """這一次（seq）這個通道的 (case 索引, ArbConfig)"""
+        from . import arbtpl as T
+        a = self.cfg["arb"]
+        ns = T.n_sweep(x["tpl"], x["p"])
+        sel = [int(i) for i in (a.get("cases") or []) if 0 <= int(i) < ns]   # ② case 表勾選的（空 = 全部）
+        if a.get("sweep_mode", "each") != "each":
+            idx = None
+        elif sel:
+            idx = sel[(seq - 1) % len(sel)]
+        else:
+            idx = (seq - 1) % ns
+        return idx, T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
+
+    def _arb_prepare(self, seq):
+        """arm 示波器之前：這次 ARB 從 0 V 開始、輸出可能還在高電壓 → 先下電（12-04 實機：下電放在 arm 之後，
+        示波器被放電的下降沿觸發／佔掉，抓到的是放電不是 ramp）"""
+        for x in self.cfg["arb"]["chans"]:
+            _idx, cfg = self._arb_build(seq, x)
+            self._pre_discharge(seq, x, cfg)
+
     def _arb_go(self, seq):
         """下載（這次的掃描值）→ 同一個 *TRG 啟動所有通道。回傳 (info dict, 長度 s)"""
         from . import arbtpl as T
@@ -304,16 +325,7 @@ class Capture:
         info, dur, txt = {"sweep_mode": a.get("sweep_mode", "each"), "channels": []}, 0.0, []
         self._arb_cfgs = []                                  # 這次的 ARB（報告的「ARB 波形」單張圖）
         for x in a["chans"]:
-            ns = T.n_sweep(x["tpl"], x["p"])
-            sel = [int(i) for i in (a.get("cases") or []) if 0 <= int(i) < ns]   # ② case 表勾選的（空 = 全部）
-            if a.get("sweep_mode", "each") != "each":
-                idx = None
-            elif sel:
-                idx = sel[(seq - 1) % len(sel)]
-            else:
-                idx = (seq - 1) % ns
-            cfg = T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
-            self._pre_discharge(seq, x, cfg)
+            idx, cfg = self._arb_build(seq, x)
             cmds = self.psu.call(lambda d, cfg=cfg, lb=x.get("label", ""): N.download(d, cfg, lb))
             self._arb_cfgs.append((x, cfg))
             d_s = float(AM.duration(cfg) or 0.0)
@@ -390,6 +402,16 @@ class Capture:
         ch = PM.ch_of(src) or 8
         for cmd in ST.trigger_cmds(ch, level, slope):
             link.w(cmd)
+        if slope == "EITHER":                       # 同 settings.write_trigger：WINDOW 沒生效 → VBS Either
+            try:
+                q = getattr(link, "q", None)
+                if q is not None and ST.slope_q(q, ch) != "EITHER":
+                    link.w(f'VBS \'app.Acquisition.Trigger.C{ch}.Slope = "Either"\'')
+                    if ST.slope_q(q, ch) != "EITHER" and not getattr(self, "_slope_warned", False):
+                        self._slope_warned = True
+                        self.log(f"⚠ 主觸發 C{ch} 斜率讀回不是 Either（{ST.slope_q(q, ch) or '讀不到'}）")
+            except Exception:  # noqa: BLE001
+                pass
 
     ARB_PHASE = {"RAMP": "ARB Ramp 上電後", "BROWNOUT": "Brownout 恢復後", "ONOFFON": "ON-OFF-ON 的 ON 之後",
                  "SV3": "Test ID 3 ARB 結束後", "SV5": "Test ID 5 ARB 結束後", "SV10": "Test ID 10 準位停留後",
@@ -592,6 +614,8 @@ class Capture:
         c = self.cfg
         ms, ss = self.links["master"], self.links["slave"]
         prog = lambda st, **kw: self.emit("progress", dict({"n": self.done, "N": n_tot, "seq": seq, "state": st}, **kw))  # noqa: E731
+        if self._arb_on():
+            self._arb_prepare(seq)                                 # 先下電（要的話），再 arm
         self._apply_trig(ms)
         prog("arming")
         a_s = arm_single(ss, self.stop_evt)                        # 輔先 arm

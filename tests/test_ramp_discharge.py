@@ -44,9 +44,19 @@ def _run(cases, nvme=True):
                arb={"chans": [{"ch": 3, "label": "CH3", "tpl": "SV3", "p": p}], "sweep_mode": "each",
                     "nsweep": len(cases), "cases": list(cases), "end": "off", "off_s": 0.2})
     logs = []
-    cap = Capture(links, cfg, log=logs.append, psu=psu)
-    cap.start()
-    cap.th.join(timeout=180)
+    from scope_wave_saver import capture as CP
+    orig = CP.arm_single
+
+    def spy(link, *a, **k):                                   # 記下 arm 的時間點（下電要在 arm 之前）
+        logs.append(f"ARM {getattr(link, 'model', '')}")
+        return orig(link, *a, **k)
+    CP.arm_single = spy
+    try:
+        cap = Capture(links, cfg, log=logs.append, psu=psu)
+        cap.start()
+        cap.th.join(timeout=180)
+    finally:
+        CP.arm_single = orig
     sent = list(psu.dev.sent) if getattr(psu, "dev", None) is not None else []
     for ln in list(links.values()) + [psu]:
         ln.close()
@@ -71,6 +81,9 @@ class RampDischargeTest(unittest.TestCase):
         i_dis = next(i for i, x in enumerate(logs) if "ARB 前先下電" in x)
         i_arb1 = next(i for i, x in enumerate(logs) if "第 1 次 N6705 ARB 啟動" in x)
         self.assertLess(i_dis, i_arb1)
+        i_arm1 = next(i for i, x in enumerate(logs) if x.startswith("ARM"))
+        self.assertLess(i_dis, i_arm1, "下電要在 arm 示波器之前（不然示波器抓到的是放電）")
+        self.assertTrue(any(x.startswith("✓ 第 1") and "強制擷取" not in x for x in logs), txt[-800:])   # ramp 有觸發
         self.assertIn("停 0.2 s", logs[i_dis])
         self.assertEqual(sum("ARB 前先下電" in x for x in logs), 1)          # case 2（Ramp down）從 VIN 開始，不用下電
         self.assertTrue(any("第 2 次 ARB 結束在 0 V" in x and "不認碟" in x for x in logs), txt[-800:])
