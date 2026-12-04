@@ -1394,10 +1394,11 @@ class WaveSaverUI(tk.Tk):
         r2 = ttk.Frame(nl)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
-        cb = ttk.Combobox(r2, textvariable=self._sv("nvme_expect", ""), width=10,
+        cb = ttk.Combobox(r2, textvariable=self._sv("nvme_expect", "Gen5 x4"), width=10,
                           values=["", "Gen5 x4", "Gen4 x4", "Gen3 x4", "Gen4 x2", "Gen3 x2"])
         cb.pack(side="left", padx=4)
-        self.Tip(cb, "空白 = 以第一次認盤 OK 的 link 當基準（之後變慢 / 變窄 → 降速 / 降寬）")
+        self.Tip(cb, "預設 Gen5 x4（12-04 使用者：正常要 Gen5 4 lane），低於就判降速 / 降寬 FAIL；"
+                      "空白 = 以第一次認盤 OK 的 link 當基準")
         ttk.Checkbutton(r2, text="掉盤時停止", variable=self._bv("nvme_stop_drop", False)).pack(side="left", padx=(14, 0))
         c2 = ttk.Checkbutton(r2, text="rescan 前先 remove", variable=self._bv("nvme_remove", False))
         c2.pack(side="left", padx=(14, 0))

@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.033 預期 link 預設 Gen5 x4（2026-12-04 使用者：「正常要gen5 4lane」）
+
+- ④「預期 link」預設 Gen5 x4：認到但低於 Gen5 或少於 x4 → 判降速／降寬 FAIL（認碟關卡也會繼續 rescan、逾時照設定處理）；改空白才回到「以第一次 OK 為基準」。
+- 報告 Test Result 表的「NVMe 認碟 #i」格子下面加上實際 link（例 Gen5 x4）。
+- 檔案：`gui.py`、`report.py`；測試 `tests/test_tid10_report.py::ExpectGen5Test`。全部 141 passed。未實機。
+
 ## 0.032 輔 Delay 預設改 +30 ms（2026-12-04 使用者：「slave 要在 master 前」）
 
 - LeCroy `TRIG_DELAY` 正值＝畫面中心在觸發前（實機讀回輔 0.0026 → 畫面中心 -2.6 ms），0.031 的預設 -30 ms 方向反了；改成 +0.03（輔 10 ms/div 看 -80～+20 ms）。

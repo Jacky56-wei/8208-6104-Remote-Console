@@ -206,3 +206,20 @@ class PerScopeTimebaseTest(unittest.TestCase):
         self.assertIn("TIME_DIV 0.002", dm.sent)
         self.assertIn("TIME_DIV 0.01", ds.sent)
         self.assertNotIn("TIME_DIV 0.002", ds.sent)
+
+
+class ExpectGen5Test(unittest.TestCase):
+    """12-04「正常要 gen5 4lane」：預期 link 預設 Gen5 x4，低於判 FAIL"""
+    def test_judge(self):
+        from scope_wave_saver import nvmecheck as NV
+        ok = NV.judge([{"serial": "A", "link": "32GT/s x4"}], expected="Gen5 x4")
+        self.assertEqual(ok["result"], NV.OK)
+        self.assertEqual(ok["link"], "Gen5 x4")
+        for lk in ("16GT/s x4", "32GT/s x2"):
+            self.assertNotEqual(NV.judge([{"serial": "A", "link": lk}], expected="Gen5 x4")["result"], NV.OK, lk)
+
+    def test_gui_default(self):
+        from scope_wave_saver import gui as G
+        a = G.WaveSaverUI(demo=True, settings=os.path.join(tempfile.mkdtemp(), "s.json"))
+        self.addCleanup(lambda: a.destroy())
+        self.assertEqual(a.v["nvme_expect"].get(), "Gen5 x4")

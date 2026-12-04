@@ -214,8 +214,10 @@ def _result_html(groups, e, img_src, tname, vin, ch_tbl, unit_head="Test case"):
         vals = [it["means"][n] for it in its if n in it["means"]]
         return sum(vals) / len(vals) if vals else None
 
-    def pf(ok):
-        return f"<td style='{PF_STYLE[ok]}'><b>{'Pass' if ok else 'Fail'}</b></td>"
+    def pf(ok, link=""):
+        # 12-04 使用者：「正常要 gen5 4lane」→ 認碟格附上實際 link（Gen5 x4），降速 / 降寬一眼看得到
+        lk = f"<br>{e(link)}" if link else ""
+        return f"<td style='{PF_STYLE[ok]}'><b>{'Pass' if ok else 'Fail'}</b>{lk}</td>"
     tables = []
     for c0 in range(0, len(groups), 8):
         gs = groups[c0:c0 + 8]
@@ -235,7 +237,8 @@ def _result_html(groups, e, img_src, tname, vin, ch_tbl, unit_head="Test case"):
             cells = ""
             for g in gs:
                 its = g[3]
-                cells += "<td>—</td>" if i >= len(its) or not its[i]["nv"] else pf(its[i]["nv"] == "OK")
+                cells += "<td>—</td>" if i >= len(its) or not its[i]["nv"] else \
+                    pf(its[i]["nv"] == "OK", its[i].get("link", ""))
             rows.append(f"<tr><td>NVMe 認碟 #{i + 1}</td>{cells}</tr>")
         cells = ""
         for g in gs:
@@ -295,7 +298,7 @@ def _power_seq(run_dir, caps, s_rows, col, info, img_src):
         items.append({"seq": seq, "case": ch.get("case"), "label": str(ch.get("case_label", "")), "full": label or f"#{seq}",
                       "means": js.get("means") or {},
                       "img": img if img and os.path.isfile(img) else None, "how": col(row, "觸發方式"),
-                      "nv": nv.get("result", "")})
+                      "nv": nv.get("result", ""), "link": nv.get("link", "")})
     if not items or not any(it["img"] for it in items):
         return ""
     e = html.escape
