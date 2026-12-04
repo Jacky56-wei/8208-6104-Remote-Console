@@ -271,16 +271,16 @@ class SimBus:
         self.n_trig = 0
         self.arb = None                             # N6705 模擬 ARB：{"fire_at": 牆鐘, "waves": {model: {ch: (t, y)}}}
         self.cur = None                             # 這次觸發的 ARB 波形（read_raw_wave 用）
-        self.trig = {"src": "C8", "level": 0.9, "slope": "NEG"}  # 預設主 C8 RSTn、50 % × 1.8 V
+        self.trig = {"src": "C8", "level": 6.0, "slope": "NEG"}  # 預設主 C8 VIN、50 % × 12 V
 
     def set_trig(self, src="C8", level=0.9, slope="NEG"):
-        """主觸發（預設 C8 RSTn、0.9 V）；slope = POS / NEG / EITHER"""
+        """主觸發（預設 C8 VIN）；slope = POS / NEG / EITHER"""
         self.trig = {"src": str(src or "C8").split()[0].upper(),
                      "level": float(level if level is not None else 0.9),
                      "slope": str(slope or "NEG").upper()}
 
     def arb_start(self, tp, vp):
-        """模擬 N6705 *TRG：依 ARB 輸出（VIN）算出兩台示波器的波形；主觸發通道過門檻的那一刻 = 觸發（預設 C8 RSTn）"""
+        """模擬 N6705 *TRG：依 ARB 輸出（VIN）算出兩台示波器的波形；主觸發通道過門檻的那一刻 = 觸發（預設 C8 VIN）"""
         waves, t_trig = sim_arb_waves(tp, vp, rng=self.rng, trig=self.trig)
         self.arb = {"fire_at": None if t_trig is None else time.time() + max(t_trig, 0.0), "waves": waves}
         return t_trig
@@ -308,6 +308,11 @@ class SimBus:
         for sc in self.scopes.values():
             if sc.mode == "SINGLE":
                 sc.mode, sc.inr, sc.jit, sc.t_trig = "STOP", 1, jit, time.time()
+
+
+# 模擬 DUT 的上電順序（跟示波器接線無關；接線看 rails.NAMES）
+SIM_SEQ = ("CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn")
+SIM_SLV = ("VIN", "VBUS", "BUSPG", "IBUS")
 
 
 def _sim_names(model):
@@ -377,9 +382,11 @@ def sim_waves(model, jit=None, t0=-2e-3, t1=8e-3, n=10000, rng=None, direction="
     out = {}
     for i, nm in enumerate(NAMES[model]):
         v = VNOM.get(nm, 1.0) or 1.5
-        # t = 0 = 主 C8 RSTn 上升（數位步階在 d + 1.2 ms）；兩台同一時間軸
+        # t = 0 = RSTn 上升（數位步階在 d + 1.2 ms）；兩台同一時間軸；延遲依訊號名，不依通道
         rst_t = 7 * 0.45e-3 + 1.2e-3
-        d = ((i * 0.45e-3) if model == "8208HD" else (-0.6e-3 + i * 0.25e-3)) + jit.get(nm, 0.0) - rst_t
+        k = SIM_SEQ.index(nm) if nm in SIM_SEQ else None
+        d0 = k * 0.45e-3 if k is not None else -0.6e-3 + (SIM_SLV.index(nm) if nm in SIM_SLV else i) * 0.25e-3
+        d = d0 + jit.get(nm, 0.0) - rst_t
         tau = 0.25e-3
         y = v * np.clip((t - d) / tau, 0, 1) if not nm.endswith("n") and nm != "BUSPG" else v * (t > d + 1.2e-3)
         if nm == "IBUS":
@@ -399,13 +406,13 @@ def _sim_down(model, jit, t0, t1, n, rng, vnom=None):
     out = {}
     for i, nm in enumerate(NAMES[model]):
         v = VNOM.get(nm, 1.0) or 1.5
-        rst_t = -0.2e-3 - 7 * 0.22e-3                       # 主 C8 RSTn 下降落在 t = 0
-        if model == "8208HD":
-            d = -0.2e-3 - i * 0.22e-3 - rst_t
+        rst_t = -0.2e-3 - 7 * 0.22e-3                       # RSTn 下降落在 t = 0
+        if nm in SIM_SEQ:
+            d = -0.2e-3 - SIM_SEQ.index(nm) * 0.22e-3 - rst_t
         else:
-            d = {0: 2.6e-3, 1: 2.2e-3, 2: -1.85e-3, 3: 1.8e-3}.get(i, 0.0) - rst_t  # BUSPG 最早掉、VIN 最後
+            d = {"VIN": 2.6e-3, "VBUS": 2.2e-3, "BUSPG": -1.85e-3, "IBUS": 1.8e-3}.get(nm, 0.0) - rst_t  # BUSPG 最早掉、VIN 最後
         d += jit.get(nm, 0.0)
-        tau = 0.4e-3 if model == "8208HD" else 0.9e-3
+        tau = 0.4e-3 if nm in SIM_SEQ else 0.9e-3
         if nm.endswith("n") or nm == "BUSPG":
             y = v * (t < d)
         elif nm == "IBUS":
@@ -455,7 +462,7 @@ def sim_arb_waves(tp, vp, rng=None, t0=-2e-3, t1=8e-3, n=10000, trig=None):
     """模擬 DUT 被 N6705 ARB（接 VIN）帶動：
     VIN ≥ 9.6 V → 各 rail 依上電順序延遲 a_i 開；VIN < 9.0 V → 依下電順序延遲 b_i 關（RSTn / BUSPG 先掉、CORE 最後）。
     Brownout 沒掉到 UVLO → rail 不動、只有 VIN / VBUS 掉；ON-OFF-ON → 先下電再上電。
-    觸發 t = 0 = 主觸發通道（預設 C8 RSTn）第一次過準位（斜率 POS / NEG / EITHER）；
+    觸發 t = 0 = 主觸發通道（預設 C8 VIN）第一次過準位（斜率 POS / NEG / EITHER）；
     通道沒跳（例淺 Brownout、RSTn 沒 assert）→ t_trig = None（不觸發）。回傳 ({model: {ch: (t, y)}}, t_trig)"""
     from .rails import NAMES, VNOM
     rng = rng or np.random.default_rng()
@@ -474,15 +481,17 @@ def sim_arb_waves(tp, vp, rng=None, t0=-2e-3, t1=8e-3, n=10000, trig=None):
         elif cur and lo[i]:
             cur = False
             edges.append((float(g_t[i]), False))
-    a = {nm: 0.3e-3 + i * 0.45e-3 for i, nm in enumerate(NAMES["8208HD"])}
-    b = {nm: 0.05e-3 + (7 - i) * 0.22e-3 for i, nm in enumerate(NAMES["8208HD"])}
+    a = {nm: 0.3e-3 + i * 0.45e-3 for i, nm in enumerate(SIM_SEQ)}
+    b = {nm: 0.05e-3 + (7 - i) * 0.22e-3 for i, nm in enumerate(SIM_SEQ)}
     a["BUSPG"], b["BUSPG"] = 0.9e-3, 0.02e-3
     tau = 0.3e-3
     src = str(trig.get("src") or "C8").upper()
     msrc = re.search(r"C\s*(\d+)", src)
     trig_ch = int(msrc.group(1)) if msrc else 8
-    nm_t = NAMES["8208HD"][trig_ch - 1] if 1 <= trig_ch <= 8 else "RSTn"
-    level = float(trig["level"]) if trig.get("level") is not None else (VNOM.get(nm_t, 1.8) * 0.5)
+    nm_t = NAMES["8208HD"][trig_ch - 1] if 1 <= trig_ch <= len(NAMES["8208HD"]) else "RSTn"
+    vin_top = float(np.max(np.abs(vp))) if len(vp) else 0.0
+    v_full = vin_top if nm_t in ("VIN", "VBUS") and vin_top > 0 else VNOM.get(nm_t, 1.8)
+    level = float(trig["level"]) if trig.get("level") is not None else v_full * 0.5
     slope = str(trig.get("slope") or "NEG").upper()
     dt_f = 2e-6
     tf = np.arange(0.0, max(T, 0.0) + 5e-3 + dt_f, dt_f)
@@ -496,9 +505,13 @@ def sim_arb_waves(tp, vp, rng=None, t0=-2e-3, t1=8e-3, n=10000, trig=None):
             last = tt
         return e
 
-    v_t = VNOM.get(nm_t, 1.8)
-    e_t = state_at(nm_t, tf)
-    y_t = v_t * (e_t if nm_t == "RSTn" else _movavg(e_t, tau / dt_f))
+    if nm_t in ("VIN", "VBUS"):                          # 觸發在 VIN（12-04 起主 C8 = VIN）：直接用 ARB 輸出
+        y_t = np.interp(tf - (0.25e-3 if nm_t == "VBUS" else 0.0), tp, vp) if len(tp) else np.zeros_like(tf)
+    elif nm_t in a:
+        e_t = state_at(nm_t, tf)
+        y_t = VNOM.get(nm_t, 1.8) * (e_t if nm_t == "RSTn" else _movavg(e_t, tau / dt_f))
+    else:
+        y_t = np.zeros_like(tf)
     t_trig = first_edge(tf, y_t, level, slope)
     vin_chg = np.flatnonzero(np.abs(g_v - g_v[0]) > 0.02 * max(float(np.max(np.abs(g_v))), 1e-3))
     tz = t_trig if t_trig is not None else (float(g_t[vin_chg[0]]) if len(vin_chg) else 0.0)
@@ -517,22 +530,20 @@ def sim_arb_waves(tp, vp, rng=None, t0=-2e-3, t1=8e-3, n=10000, trig=None):
             e[ta >= tt] = 1.0 if on else 0.0
         return e
 
-    out = {"8208HD": {}, "6104B": {}}
-    for i, nm in enumerate(NAMES["8208HD"]):
+    sig = {}                                             # 先依訊號名算，再照 rails.NAMES 接到通道
+    for nm in SIM_SEQ:
         v = VNOM.get(nm, 1.0)
         e = state(nm)
         y = v * (e if nm == "RSTn" else _movavg(e, tau / dt))
         if nm not in ("RSTn", "BUSPG"):
             y = y + _arrive_ring(e, dt, tau, nm, v)
-        out["8208HD"][i + 1] = (t, y)
-    vin = np.interp(ta, tp, vp)
-    vbus = 0.99 * np.interp(ta - 0.25e-3, tp, vp)
-    out["6104B"][1] = (t, vin)
-    out["6104B"][2] = (t, vbus)
-    out["6104B"][3] = (t, VNOM["BUSPG"] * state("BUSPG"))
-    dv = np.gradient(vbus, dt)
-    ibus = np.clip(5e-5 * dv, 0, 3.0) + 0.15 * _movavg(state("CORE"), tau / dt)
-    out["6104B"][4] = (t, ibus)
+        sig[nm] = y
+    sig["VIN"] = np.interp(ta, tp, vp)
+    sig["VBUS"] = 0.99 * np.interp(ta - 0.25e-3, tp, vp)
+    sig["BUSPG"] = VNOM["BUSPG"] * state("BUSPG")
+    dv = np.gradient(sig["VBUS"], dt)
+    sig["IBUS"] = np.clip(5e-5 * dv, 0, 3.0) + 0.15 * _movavg(state("CORE"), tau / dt)
+    out = {m: {i + 1: (t, sig.get(nm, np.zeros(n))) for i, nm in enumerate(NAMES[m])} for m in ("8208HD", "6104B")}
     return out, t_trig
 
 

@@ -9,6 +9,15 @@
 
 ## 更新紀錄
 
+## 0.023 主 C8 改 VIN 當觸發、輔 C1 改 RSTn；認不到 NVMe 可記 FAIL 繼續（2026-12-04 使用者：「主 ch8 改 VIN 當 trigger，slave ch1 改為 rstn」「會看到 ramp 超出一定值就會認不到 nvme」）
+
+- 接線（`rails.NAMES`）：主 8208HD C8 = **VIN**（主觸發）、輔 6104B C1 = **RSTn**；bus name、圖例、時序表、CSV、報告都照新接線。新增 `rails.TRIG_NAME`、`rails.find(name)`。
+- 觸發準位：觸發在 VIN／VBUS 時跟 ARB 最高電壓走（PJ2 M.2 3.3 V → 1.65 V、12 V → 6 V）。開始擷取、開程式讀設定時檢查：準位不在 ARB 範圍 5–95 % 內就改成 50 %（例：舊設定 C8 RSTn 0.9 V、VIN 12 → 3.3 V 後的 6 V）。舊設定「C8  RSTn」自動換成「C8  VIN」。
+- ④ 認碟關卡多一個選項「認不到 →」：**記 FAIL、繼續下一個**（預設）／停止（留現場）。ramp 太慢 DUT 認不到 NVMe 時可以一次跑完 26 個 case，找出界線；開始前沒認到一樣不開始。
+- 模擬示波器（`lecroy.sim_*`）改成依訊號名產生波形再照接線放到通道。
+- 測試：新增 `tests/test_trig_vin.py`；`test_nvme_gate.py` 加「記 FAIL、繼續」2 項；`test_slave_first.py` 改照 `rails.find` 放通道。
+- 實機：未驗證（改完要重開程式，bus name 會重寫到兩台示波器）。
+
 ## 0.022 ARB 下載後切 VOLT:MODE ARB（2026-12-04 本機：+309 Cannot initiate … FIXed mode，26 個 case 一個都沒跑）
 
 - 現象：Test ID 3（VIN 3.3 V）開始前認碟 OK，第一個 case 就停：`+309,"Cannot initiate, voltage and current in FIXed mode; No transient has been configured for group 3."`，N6705 安全中止、0／26。
@@ -199,7 +208,7 @@
   - Test ID 12：intermediate potential 4 個 pattern（6 V 維持 3 ms／3 s，含 cycle 10 次）
   - 主觸發斜率跟 Test ID：3、5 = Either，10、11、12 = Falling；Test ID 模式下「掃描」固定逐 case（選單停用）
 - **`TestID_結果.csv`**：每個 case 一列（序號｜Test ID｜Case｜條件｜Point｜觸發｜PC recognition｜Notes｜資料夾）；PC recognition = 上電後自動 rescan 認盤（OK → PASS、掉盤／降速… → FAIL、沒啟用或 SSH 失敗 → N/A）。
-- **沒觸發也存波形＋Auto scale**（⑧ 勾選框，預設開）：ARB 跑完主（C8 RSTn）沒觸發 → 主送 `FRTR` 強制擷取（輔沒跟也送），照常存波形、算時序／突波；`summary.csv` 新增「觸發方式」欄（主觸發／未觸發 → 強制擷取／未觸發（沒存波形））；存完兩台 Auto scale（`u2core.scopescale.auto_scale_channels`，VIN／VBUS 範圍 = 這組 ARB 最高電壓，例如 Test ID 10 = 14.4 V）。取消勾選 = 舊行為。示範模式 `SimScope` 支援 `FRTR`。
+- **沒觸發也存波形＋Auto scale**（⑧ 勾選框，預設開）：ARB 跑完主（C8 VIN）沒觸發 → 主送 `FRTR` 強制擷取（輔沒跟也送），照常存波形、算時序／突波；`summary.csv` 新增「觸發方式」欄（主觸發／未觸發 → 強制擷取／未觸發（沒存波形））；存完兩台 Auto scale（`u2core.scopescale.auto_scale_channels`，VIN／VBUS 範圍 = 這組 ARB 最高電壓，例如 Test ID 10 = 14.4 V）。取消勾選 = 舊行為。示範模式 `SimScope` 支援 `FRTR`。
 - **拿掉不需要的 UI**：右欄「紀錄」面板（紀錄只寫 `桌面\scope waveform\scope_wave_saver.log`）、工具列沒接功能的「⟳ 實圖即時更新」「結果資料夾」「匯出 CSV／報告」、狀態列「子視窗：點 ▾/▸…」提示，以及各卡片裡的長說明文字（ARB 流程改成 ⚡ 按鈕的滑鼠提示）。左欄不再被長說明撐寬 → `left_ratio` 固定 1125／1920，版面同改版前。
 - 檔案：`scope_wave_saver/arbtpl.py`（`TESTIDS`、`tid_cases`、`vmax`）、`capture.py`（強制擷取、Auto scale、Test ID 結果表）、`gui.py`、`lecroy.py`（`FRTR`）、`tests/test_testid_arb.py`（11 項，含示範模式整段擷取）；`docs/make_images.py` 跟新版面、28 張截圖與操作手冊 PDF（41 頁）重產；新截圖 `screenshots/ui_arb_testid.png`。
 - 驗證：Linux Xvfb 1920×1080 示範模式，`python -m pytest tests` 76 passed；GUI 量測五個 Test ID 按鈕、參數欄、勾選框 `winfo_ismapped` = 1 且高度 > 0；示範模式 `--arb-tpl SV10／SV11／SV12 --arb 1` 整段跑完（Test ID 10 九個 case 全部「未觸發 → 強制擷取」並存波形）。**實機（N6705、兩台示波器 `FRTR`、Auto scale）未驗證。**
@@ -213,7 +222,7 @@
 |---|---|
 | ① 儀器連線 | 8208HD（主）、6104B（輔）、N6705（ARB）USB VISA 背景自動連線、斷線重連；連上後自動對時、主 Aux Out → 輔 EXT 同步、bus name、Auto scale。N6705 不動輸出 |
 | ② N6705 ARB 設定 | 輸出通道（預設 CH3，不帶電壓）＋ **電源手動**（預設 0 V）＋ Test ID 3／5／10／11／12 或 **自訂 ARB**（N6705 前面板全部形狀）；循環、結束後關輸出或維持、沒觸發也存波形 |
-| ③ 觸發＋擷取 | 主觸發（預設 C8 RSTn 0.9 V，斜率跟 Test ID）、T/div、Delay、只擷取次數、存檔位置、波形格式 |
+| ③ 觸發＋擷取 | 主觸發（預設 C8 VIN，準位 = ARB 最高電壓 50 %，斜率跟 Test ID）、T/div、Delay、只擷取次數、存檔位置、波形格式 |
 | ④ 自動認碟 | 測試主機（開程式自動連線：Windows w2agent／Linux u2agent，同 All in Test）：PCIe rescan → `nvme list`／link／SMART → OK／掉盤／降速／降寬；ARB 每個 case 後自動跑 |
 | 右欄 | 兩台 SCREEN_DUMP 上下接合（輔上主下）、**Rail 時序整理**（各 rail Rise／Fall time、Δt 對 VIN，本次＋平均）、擷取結果、NVMe 認碟表 |
 
@@ -282,8 +291,8 @@ flowchart TB
 
 | 角色 | 機型 | 通道 |
 |---|---|---|
-| MASTER | WaveRunner 8208HD | C1–C8 = CORE、DDRVPP、GPIO、DDRIO、PHYIO、NFIO、NFCORE、**RSTn（主觸發）** |
-| SLAVE | HDO6104B | C1 VIN、C2 VBUS、C3 BUSPG、C4 IBUS（電流 A） |
+| MASTER | WaveRunner 8208HD | C1–C8 = CORE、DDRVPP、GPIO、DDRIO、PHYIO、NFIO、NFCORE、**VIN（主觸發）** |
+| SLAVE | HDO6104B | C1 RSTn、C2 VBUS、C3 BUSPG、C4 IBUS（電流 A） |
 | 主 → 輔 | BNC | 8208HD Aux Out（TriggerOut）→ 6104B EXT（EX10、0.5 V、↑） |
 | ARB 電源 | N6705 | 預設 CH3 = DUT VIN；CH1 可選，CH2／CH4 在進階 |
 

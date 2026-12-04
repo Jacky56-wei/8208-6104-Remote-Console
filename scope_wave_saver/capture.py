@@ -149,6 +149,7 @@ class Capture:
         self._nv = None                        # nvmecheck.AutoRescan（上電後自動 rescan 認盤，選用）
         self._nvme_last = None
         self._hold_output = False              # 掉盤停止：N6705 只停 ARB、不關輸出
+        self.gate_fails = []                   # 認碟關卡逾時、選「繼續下一個 case」的序號
         self._trig_how = "主觸發"
         self._tid_rows = []
         from .railstat import RailStats
@@ -324,7 +325,7 @@ class Capture:
 
     # ---------------------------------------------------------------- 一次
     def _apply_trig(self, link):
-        """把這次擷取快照的主觸發（預設 C8 RSTn）寫到主示波器；示範模式改 SimBus.trig"""
+        """把這次擷取快照的主觸發（預設 C8 VIN）寫到主示波器；示範模式改 SimBus.trig"""
         t = self.cfg.get("trig") or {}
         src = str(t.get("src") or "C8").split()[0]
         level = t.get("level")
@@ -437,7 +438,8 @@ class Capture:
     def _nvme_gate(self, seq, res, prog=None, pre=False):
         """2026-12-02 使用者：「每個 test case loop 認到 NVMe 後再跑下個 test case loop 一直重複」→
         勾「認到才跑下一個」：這次判定不是 OK（掉盤／降速…）就一直 rescan，直到認到（OK）才回去跑下一個 case；
-        超過「最多等」秒數還認不到 → 停止擷取（波形與檔案保留，N6705 輸出維持不關），結果記最後一次。"""
+        超過「最多等」秒數還認不到 → 停止擷取（波形與檔案保留，N6705 輸出維持不關），結果記最後一次；
+        nvme["gate_fail"] = "next"（12-04）→ 記 FAIL、繼續下一個 case（開始前沒認到一樣不開始）。"""
         cfg = self.cfg.get("nvme") or {}
         if res is None or not cfg.get("gate") or res.get("result") == NV.OK or self.stop_evt.is_set():
             return res
@@ -463,6 +465,13 @@ class Capture:
             res["detail"] = ((res.get("detail") or "") + f"（第一次 {first}，再 rescan {k} 次、等 {waited:.0f} s 才認到）").strip()
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1)}
             self.log(f"✓ 第 {seq} 次：再 rescan {k} 次（{waited:.0f} s）認到 NVMe → 繼續下一個 case")
+        elif not self.stop_evt.is_set() and not pre and str(cfg.get("gate_fail") or "stop") == "next":
+            # 2026-12-04 使用者：「ramp 超出一定值就會認不到 NVMe」→ 這正是要找的界線：記 FAIL、繼續下一個 case
+            #（下一個 case ARB 會重新上電，不停、不留現場）
+            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → 記 FAIL、繼續下一個 case）").strip()
+            res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1), "timeout": True, "next": True}
+            self.gate_fails.append(seq)
+            self.log(f"✗ 第 {seq} 次：等 {waited:.0f} s 仍認不到 NVMe → 記 FAIL，繼續下一個 case（下一個 case 重新上電）")
         elif not self.stop_evt.is_set():
             res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → "
                              + ("不開始）" if pre else "停止）")).strip()

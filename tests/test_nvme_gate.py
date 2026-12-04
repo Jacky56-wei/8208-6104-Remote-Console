@@ -20,7 +20,7 @@ except Exception:  # noqa: BLE001
     HAVE_U2 = False
 
 
-def _run(sim_seq, gate_s, cases=(0, 1), pre=False):
+def _run(sim_seq, gate_s, cases=(0, 1), pre=False, gate_fail=None):
     from scope_wave_saver.capture import Capture
     from scope_wave_saver.lecroy import SimBus, SimScope
     from scope_wave_saver.link import Link
@@ -34,11 +34,12 @@ def _run(sim_seq, gate_s, cases=(0, 1), pre=False):
         assert ln.wait_up(timeout=10)
     p = {"vin": "12", "t": "10/20", "off": "0.2s"}
     cfg = dict(count=len(cases), trig_timeout_s=0, base=tempfile.mkdtemp(), prefix="g",
-               chans={"8208HD": [(8, "RSTn")], "6104B": [(1, "VIN")]},
+               chans={"8208HD": [(8, "VIN")], "6104B": [(1, "RSTn")]},
                fmt={"png": True, "trc": False, "csv": True, "npz": False}, legend="",
-               trig={"src": "C8", "level": 0.9, "slope": "NEG"}, trig_text="",
+               trig={"src": "C8", "level": 6.0, "slope": "NEG"}, trig_text="",
                nvme={"on": True, "sim": True, "host": "sim", "auto": True, "settle_s": "0.1", "timeout_s": "1",
-                     "retries": "0", "wait_s": 0.1, "gate": True, "gate_s": gate_s, "sim_seq": sim_seq, "pre": pre},
+                     "retries": "0", "wait_s": 0.1, "gate": True, "gate_s": gate_s, "sim_seq": sim_seq, "pre": pre,
+                     **({"gate_fail": gate_fail} if gate_fail else {})},
                force_on_miss=True, autoscale_on_miss=False, autoscale={}, html=True,
                arb={"chans": [{"ch": 3, "label": "CH3", "tpl": "SV11", "p": p, "keep_v": 12.0}], "sweep_mode": "each",
                     "nsweep": len(cases), "cases": list(cases), "end": "off"})
@@ -78,6 +79,20 @@ class NvmeGateTest(unittest.TestCase):
         self.assertTrue(any("仍認不到 NVMe → 停止擷取" in x for x in logs))
         self.assertTrue(os.path.isfile(os.path.join(cap.run_dir, "報告.html")))   # 停了也有報告
 
+    def test_never_recognised_next_case(self):
+        """12-04「ramp 超出一定值就會認不到 NVMe」：選「記 FAIL、繼續」→ 每個 case 都跑，認不到的記 FAIL"""
+        cap, rows, logs = _run("drop", gate_s=2, cases=(0, 1), gate_fail="next")
+        self.assertEqual(len(rows), 2, logs[-6:])                 # case 2 照跑
+        self.assertEqual([r["NVMe 判定"] for r in rows], ["掉盤", "掉盤"])
+        self.assertIn("記 FAIL、繼續下一個 case", rows[0]["NVMe 說明"])
+        self.assertEqual(cap.gate_fails, [1, 2])
+        self.assertFalse(any("停止擷取" in x for x in logs))
+        self.assertTrue(os.path.isfile(os.path.join(cap.run_dir, "報告.html")))
+
+    def test_next_case_precheck_still_blocks(self):
+        """開始前沒認到：就算選「繼續」也不開始（DUT 根本沒在線上）"""
+        cap, rows, logs = _run("drop", gate_s=2, pre=True, gate_fail="next")
+        self.assertEqual(rows, [])
 
     def test_precheck_before_first_case(self):
         """12-02「開始前先認碟」：開始前 drop → 再 rescan ok → 才跑 case 1、2（之後每個 case 後照樣認碟）"""

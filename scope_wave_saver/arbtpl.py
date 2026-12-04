@@ -63,7 +63,7 @@ TESTIDS = ("SV3", "SV5", "SV10", "SV11", "SV12")
 #   由 GUI 的 N6705 ARB 設定頁（u2core.arbmodule.ArbPanel：Step／Ramp／Staircase／Pulse／Trapezoid／Sine／Exp／
 #   User Defined／Constant Dwell／Sequence，與 N6705 前面板 Arb Selection 相同）編輯；一次 ARB = 一次擷取。
 FIELDS["CUSTOM"] = []
-# 主觸發斜率（C8 RSTn）：Ramp／Reset 階梯上下都有 → Either；其他 → Falling（沒掉 reset → 強制擷取）
+# 主觸發斜率（12-04 起主 C8 VIN）：Ramp／Reset 階梯上下都有 → Either；其他 → Falling
 TID_SLOPE = {"SV3": "EITHER", "SV5": "EITHER", "SV10": "NEG", "SV11": "NEG", "SV12": "NEG"}
 ID11_NA_NOTE = "N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑"
 
