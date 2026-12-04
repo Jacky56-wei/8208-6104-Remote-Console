@@ -172,3 +172,29 @@ class PsuChannels(unittest.TestCase):
 
     def test_nothing_answers_falls_back_to_all(self):
         self.assertEqual(n6705.installed_channels(self.Dev(self.Inst(mods={}))), (1, 2, 3, 4))
+
+
+class ArbModeTest(unittest.TestCase):
+    """12-04 實機：+309 Cannot initiate, voltage and current in FIXed mode → 下載後要切 VOLT:MODE ARB"""
+
+    def test_download_sets_arb_mode_then_start_ok(self):
+        from scope_wave_saver import arbtpl as T
+        d = n6705.SimN6705()
+        d.open()
+        n6705.set_dc(d, 3, 3.3, output=True)                         # 電源手動設過 → VOLT:MODE FIX
+        cfg = T.build("SV3", {"vin": "3.3", "t1": "1.65", "dir": "上+下"}, ch=3, idx=0)
+        cmds = n6705.download(d, cfg)
+        self.assertEqual(cmds[-1], "VOLT:MODE ARB,(@3)")
+        self.assertEqual(n6705.start(d, [3])[-1], "*TRG")              # 不再 +309（start 會丟例外）
+        self.assertEqual(d.errq, [])
+
+    def test_without_arb_mode_reproduces_309(self):
+        from u2core import arbmodule as AM
+        from scope_wave_saver import arbtpl as T
+        d = n6705.SimN6705()
+        d.open()
+        cfg = T.build("SV3", {"vin": "3.3", "t1": "1.65", "dir": "上+下"}, ch=3, idx=0)
+        AM.download(d, cfg, trig="BUS", check=True)                  # 舊流程：只下 ARB 參數
+        with self.assertRaises(RuntimeError) as cm:
+            n6705.start(d, [3])
+        self.assertIn("+309", str(cm.exception))

@@ -81,6 +81,8 @@ class SimN6705(N6705):
         self.loaded, self.labels, self.armed, self.out = {}, {}, set(), {}
         self.dc = {}                      # 電源手動：VOLT 設定值（MEAS:VOLT? 讀回）
         self.mods = dict(SIM_MODS)        # 模擬插的模組（SYST:CHAN:MOD? 讀回）
+        self.mode = {}                    # 各通道 transient 模式（VOLT:MODE；預設 FIX，同實機）
+        self.errq = []                    # SYST:ERR? 錯誤佇列
         self.sent = []
 
     def _chk(self):
@@ -121,7 +123,15 @@ class SimN6705(N6705):
         c = cmd.strip().upper()
         chans = _chans(c)
         if c.startswith("INIT:TRAN"):
-            self.armed |= set(chans)
+            bad = [ch for ch in chans if self.mode.get(ch, "FIX") != "ARB"]
+            if bad:                       # 同實機 12-04：沒切 ARB 模式就 INIT → +309
+                self.errq.append('+309,"Cannot initiate, voltage and current in FIXed mode; '
+                                 f'No transient has been configured for group {bad[0]}."')
+            self.armed |= set(chans) - set(bad)
+        elif c.startswith(("VOLT:MODE", "CURR:MODE")):
+            m = c.split()[1].split(",")[0] if len(c.split()) > 1 else "FIX"
+            for ch in chans:
+                self.mode[ch] = "ARB" if m.startswith("ARB") else "FIX"
         elif c.startswith("ABOR:TRAN"):
             self.armed -= set(chans)
             if self.bus is not None:
@@ -149,7 +159,7 @@ class SimN6705(N6705):
         if c == "*IDN?":
             return self.idn
         if c.startswith("SYST:ERR"):
-            return '+0,"No error"'
+            return self.errq.pop(0) if self.errq else '+0,"No error"'
         if c == "*OPC?":
             return "1"
         if c.startswith("OUTP?"):
@@ -186,8 +196,20 @@ def _AM():
 
 
 def download(dev, cfg, label=""):
-    """驗證 → 下載（u2core.arbmodule.download：SYST:ERR? / *OPC? 檢查）"""
-    cmds = _AM().download(dev, cfg, trig="BUS", check=True)
+    """驗證 → 下載（u2core.arbmodule.download：SYST:ERR? / *OPC? 檢查）→ 把通道切到 ARB 模式。
+    2026-12-04 實機：「+309, Cannot initiate, voltage and current in FIXed mode; No transient has been configured」
+    → arbmodule.download 只下 ARB 參數，沒下 [SOUR:]VOLT:MODE ARB（N6705C 手冊：要先把 transient 模式設成 ARB
+    才 INIT:TRAN）；通道停在 FIXed（例：電源手動 set_dc 設過 VOLT:MODE FIX、前面板 DC）→ INIT 失敗、26 個 case 一個都沒跑"""
+    cmds = list(_AM().download(dev, cfg, trig="BUS", check=True))
+    at = "CURR" if str(getattr(cfg, "arb_type", "VOLT")).upper().startswith("CURR") else "VOLT"
+    if getattr(cfg, "shape", "") != "NONE":
+        c = f"{at}:MODE ARB,(@{int(cfg.channel)})"
+        dev.w(c)
+        cmds.append(c)
+        from u2core.robust import syst_err
+        errs = syst_err(dev)
+        if errs:
+            raise RuntimeError(f"N6705 CH{int(cfg.channel)} 切 ARB 模式回報錯誤：" + "；".join(errs))
     dev.sim_load(cfg, label)
     return cmds
 
