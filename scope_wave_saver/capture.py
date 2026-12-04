@@ -174,6 +174,8 @@ class Capture:
         self._arb_off = False                  # 這次 ARB 結束在 0 V（下電 case）→ DUT 沒電，不認碟
         self._trig_how = "主觸發"
         self._tid_rows = []
+        self._pm_slots = {}                    # 12-05 固定 P 量測：{model: slots}
+        self._pm_rows = []                     # P量測整理.csv 的列
         from .railstat import RailStats
         self.rail_stats = RailStats(ref=cfg.get("ref", "VIN"))   # 各 rail Rise／Fall／Δt 跨次數平均
 
@@ -212,6 +214,7 @@ class Capture:
         self.log(f"▶ 開始擷取：{'一直到 ■ 停止' if n_tot <= 0 else f'{n_tot} 次'} → {self.run_dir}")
         seq = 1
         try:
+            self._pm_setup()
             self._nvme_precheck(n_tot)
             while not self.stop_evt.is_set() and (n_tot <= 0 or seq <= n_tot):
                 self._wait_links(seq, n_tot)
@@ -274,6 +277,93 @@ class Capture:
                 except Exception as e:  # noqa: BLE001
                     self.log(f"⚠ HTML 報告產生失敗：{type(e).__name__}: {e}")
             self.emit("finished", {"n": self.done, "N": n_tot, "dir": self.run_dir, "gaps": list(self.gaps), "report": rep})
+
+    # ---------------------------------------------------------------- 12-05 示波器 P 量測（固定）
+    def _pm_setup(self):
+        """2026-12-05 使用者：「CH1–CH11 P measurement 示波器要 mean；CH9/10 要有 rise time、delta time」
+        → 開始擷取時把固定的 P 列寫到兩台（pmeas.fixed_rows；8208HD P1–P8 Mean C1–C8；6104B P1–P3 Mean C1–C3、
+        P4／P5 Rise C1 VIN／C2 VBUS、P6 Δ Time C1 → C2 90 %／90 %），開統計、送完讀回比對。cfg["pmeas"]=False 不送"""
+        from . import pmeas as PM
+        from .rails import NCH
+        if not self.cfg.get("pmeas", True):
+            return
+        for ln in self.links.values():
+            m = ln.model
+            try:
+                slots = PM.parse(PM.fixed_rows(m), m, NCH.get(m, 8))
+                sim = bool(getattr(getattr(ln, "dev", None), "sim", False))
+                bad = ln.call(lambda d, slots=slots, m=m, sim=sim: PM.setup(
+                    d.w, None if sim else d.q, slots, PM.inst_max(m),
+                    log=lambda t, m=m: self.log(f"{m}：{t}")))
+                self._pm_slots[m] = slots
+                if bad:
+                    self.log(f"⚠ {m} P 量測讀回不符（擷取照常，示波器值可能不對）：{'；'.join(bad[:4])}")
+            except Disconnected:
+                raise
+            except Exception as e:  # noqa: BLE001
+                self.log(f"⚠ {m} P 量測設定失敗（擷取照常、改 PC 計算）：{type(e).__name__}: {e}")
+                try:
+                    self._pm_slots[m] = PM.parse(PM.fixed_rows(m), m, NCH.get(m, 8))
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _pm_read(self, seq, t_trig, folder, pre, waves, s_ok):
+        """每次擷取：讀兩台 Pn（示波器值）＋同一筆波形 PC 計算 → {pre}P量測.csv、run 層 P量測整理.csv；回傳列"""
+        from . import pmeas as PM
+        from .rails import NAMES
+        if not self._pm_slots:
+            return []
+        rows = []
+        for ln in self.links.values():
+            m = ln.model
+            slots = self._pm_slots.get(m) or []
+            if not slots or (m == self.links["slave"].model and not s_ok):
+                continue
+            try:
+                inst = ln.call(lambda d, slots=slots, m=m: PM.read(d.q, slots, PM.inst_max(m)))
+            except Disconnected:
+                raise
+            except Exception as e:  # noqa: BLE001
+                inst = {}
+                self.log(f"⚠ 第 {seq} 次讀 {m} P 量測失敗：{type(e).__name__}: {e}")
+            wv = {ch: w for (mm, ch), w in waves.items() if mm == m}
+            nm = NAMES.get(m, [])
+            for r, sl in zip(PM.measure(slots, wv, inst), slots):
+                sig = nm[sl["ch1"] - 1] if sl["ch1"] <= len(nm) else f"C{sl['ch1']}"
+                if sl.get("ch2"):
+                    sig += " → " + (nm[sl["ch2"] - 1] if sl["ch2"] <= len(nm) else f"C{sl['ch2']}")
+                g = f"CH{PM.global_ch(m, sl['ch1'])}" + (f"→CH{PM.global_ch(m, sl['ch2'])}" if sl.get("ch2") else "")
+                rows.append({"序號": seq, "時間": t_trig.strftime("%H:%M:%S"), "示波器": m, "P": f"P{r['p']}",
+                             "CH": g, "訊號": sig, "參數": {"DTLEV": "DELTA_TIME"}.get(r["param"], r["param"]),
+                             "單位": r["unit"], "示波器值": r["scope"], "PC 計算": r["pc"],
+                             "差異 %": None if r["pct"] is None else round(r["pct"], 3), "比對": r["ok"]})
+        if not rows:
+            return rows
+
+        def fmt(r):
+            v = r["示波器值"] if r["示波器值"] is not None else r["PC 計算"]
+            if v is None:
+                return "—"
+            if r["單位"] == "s":
+                return f"{v * 1e6:.3g} µs" if abs(v) < 1e-3 else f"{v * 1e3:.4g} ms"
+            return f"{v:.4g} {r['單位']}"
+        tm = [f"{r['訊號']} {'Rise' if r['參數'] == 'RISE' else 'Δt'} {fmt(r)}" for r in rows if r["參數"] != "MEAN"]
+        if tm:
+            self.log(f"第 {seq} 次 P 量測：" + "、".join(tm))
+        cols = list(rows[0])
+        try:
+            with open(os.path.join(folder, f"{pre}P量測.csv"), "w", newline="", encoding="utf-8-sig") as f:
+                wr = csv.DictWriter(f, fieldnames=cols)
+                wr.writeheader()
+                wr.writerows(rows)
+            self._pm_rows += rows
+            with open(os.path.join(self.run_dir, "P量測整理.csv"), "w", newline="", encoding="utf-8-sig") as f:
+                wr = csv.DictWriter(f, fieldnames=cols)
+                wr.writeheader()
+                wr.writerows(self._pm_rows)
+        except OSError as e:
+            self.log(f"⚠ P量測 CSV 寫入失敗：{e}")
+        return rows
 
     def _all_links(self):
         return list(self.links.values()) + ([self.psu] if self._arb_on() else [])
@@ -912,6 +1002,16 @@ class Capture:
                 files.append(os.path.join(folder, f"{pre}ARB波形.png"))
             except Exception as e:  # noqa: BLE001
                 self.log(f"⚠ 第 {seq} 次 ARB 波形圖失敗：{type(e).__name__}: {e}")
+        # ---- 12-05 示波器 P 量測（CH1–CH11 Mean、CH9／CH10 Rise、Δ Time VIN → VBUS）
+        pm_rows = []
+        try:
+            pm_rows = self._pm_read(seq, t_trig, folder, pre, waves, s_ok)
+            if pm_rows:
+                files.append(os.path.join(folder, f"{pre}P量測.csv"))
+        except Disconnected:
+            raise
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ 第 {seq} 次 P 量測失敗：{type(e).__name__}: {e}")
         # ---- 上／下電方向（決定要不要自動認碟）＋ 各 rail Rise／Fall／Δt 整理表（12-02 簡化：不再存 P 量測、時序圖、突波雜訊、規格判比）
         sq_rows = []
         try:
@@ -945,7 +1045,8 @@ class Capture:
         nvme_res = self._nvme_collect(seq, prog)
         info = {"seq": seq, "time": t_trig.isoformat(timespec="milliseconds"), "slave_triggered": s_ok,
                 "idn": idn, "trig": c.get("trig_text", ""), "gap_before": self._gap_note,
-                "channels": {m: c["chans"][m] for m in c["chans"]}, "direction": dtx, "means": means}
+                "channels": {m: c["chans"][m] for m in c["chans"]}, "direction": dtx, "means": means,
+                "pmeas": pm_rows}
         if arb_info:
             info["arb"] = arb_info
         if nvme_res is not None:
@@ -964,7 +1065,7 @@ class Capture:
                  + ("" if s_ok else "（輔未觸發）") + ("（未觸發 → 強制擷取）" if forced else "") + (f"；{dtx}" if dtx else ""))
         return {"forced": forced, "seq": seq, "N": n_tot, "time": t_trig.strftime("%H:%M:%S"), "folder": folder, "files": files,
                 "stack": out, "pngs": {ss.model: sp, ms.model: mp}, "waves": waves, "slave_ok": s_ok, "direction": dirn,
-                "rail_rows": self.rail_stats.rows(), "design_png": design_png,
+                "rail_rows": self.rail_stats.rows(), "design_png": design_png, "pmeas": pm_rows,
                 "nvme": getattr(self, "_nvme_last", None)}
 
     BASE_COLS = ["序號", "觸發時間", "方向", "觸發方式", "輔觸發", "檔案數", "資料夾", "備註"]

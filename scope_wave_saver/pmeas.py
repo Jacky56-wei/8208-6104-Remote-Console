@@ -52,6 +52,36 @@ def default_rows(chs, n=NP):
     return rows
 
 
+# 2026-12-05 使用者：「CH1–CH11 P measurement 示波器要 mean；CH9/10 要有 rise time、delta time」
+# 12 CH 編號（同 All in Test 12 CH 通道表）：8208HD C1–C8 = CH1–CH8，6104B C1–C4 = CH9–CH12
+#   → CH1–CH11 = 主 C1–C8（CORE…RSTn）＋輔 C1–C3（VIN、VBUS、BUSPG）量 Mean；CH12（輔 C4 IBUS）不量
+#   → CH9 VIN、CH10 VBUS 各量 Rise（10–90 %），再加 Δ Time VIN → VBUS（DeltaTimeAtLevel 90 %／90 %，
+#      斜率 Both；跟 Rail 時序整理表 Δt 用同一個 90 % 門檻）
+CH_BASE = {"8208HD": 0, "6104B": 8}
+FIXED_MEAN_CH = range(1, 12)          # CH1–CH11
+FIXED_RISE_CH = (9, 10)               # CH9 VIN、CH10 VBUS
+FIXED_DT = (9, 10, "90,90")           # Δ Time：CH9 → CH10
+
+
+def fixed_rows(model, nch=None):
+    """這台示波器固定要開的 P 列（12 CH 編號換成這台的 C 編號）：先 Mean，再 Rise，再 Δ Time；不在這台的通道跳過"""
+    base = CH_BASE.get(model, 0)
+    n = nch or {"8208HD": 8, "6104B": 4}.get(model, 8)
+    loc = lambda g: g - base if 1 <= g - base <= n else None   # noqa: E731
+    rows = [{"on": True, "src1": f"C{loc(g)}", "src2": NONE, "level": "", "param": "MEAN"}
+            for g in FIXED_MEAN_CH if loc(g)]
+    rows += [{"on": True, "src1": f"C{loc(g)}", "src2": NONE, "level": "", "param": "RISE"}
+             for g in FIXED_RISE_CH if loc(g)]
+    a, b, lv = FIXED_DT
+    if loc(a) and loc(b):
+        rows.append({"on": True, "src1": f"C{loc(a)}", "src2": f"C{loc(b)}", "level": lv, "param": "DTLEV"})
+    return rows
+
+
+def global_ch(model, ch):
+    return CH_BASE.get(model, 0) + int(ch)
+
+
 def ch_of(s):
     m = re.match(r"\s*C(\d+)", str(s or ""))
     return int(m.group(1)) if m else None
@@ -256,6 +286,7 @@ def setup_cmds(slots, im):
                  f"VBS 'app.Math.{fk}.Source1 = \"C{c1}\"'", f"VBS 'app.Math.{fk}.Source2 = \"C{c2}\"'",
                  f"VBS 'app.Math.{fk}.View = True'"]
     cmds.append("VBS 'app.Measure.ShowMeasure = True'")
+    cmds.append("VBS 'app.Measure.StatsOn = True'")         # 12-05：每個 P 下面顯示統計（mean／min／max／sdev／num）
     for i in range(1, im + 1):
         sl = on.get(i)
         cmds.append(f"VBS 'app.Measure.P{i}.View = {'True' if sl else 'False'}'")

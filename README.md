@@ -9,13 +9,22 @@
 
 ## 更新紀錄
 
-## 0.039 測試主機 Linux／Win11 切換＋Windows 更新（2026-12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「我說的是 Linux Windows 切換設定」「然後把 Windows 更新也加入」）
+## 0.041 測試主機 Linux／Win11 切換＋Windows 更新（2026-12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「我說的是 Linux Windows 切換設定」「然後把 Windows 更新也加入」）
 
 - ④ 卡改名「測試主機：Linux／Win11 切換＋自動認碟」，最上面加「測試主機 OS」一列（不管有沒有啟用自動認碟都顯示）：目前 OS（u2agent／w2agent 版本）、下次開機 Linux／Win11、設為預設 OS、**切換並重開**、重新讀取、Win11 狀態…。直接用 All in Test 的 `u2core.osswitch.row`（同一份元件、同一條 pclink；Token 依 OS 自動換）。
 - 同一列加「**Windows 更新…**」：開 All in Test「Windows 效能工具 → Windows Update」同一個面板（`lrc_win/win_update_ui.WinUpdatePanel`，經 `win11host.WinLink` 接到同一條 pclink）：① 開始轉送（測試主機不能上網時經中控 PC 連 Microsoft）→ ② 檢查更新 → ③ 安裝勾選的 → 重新開機。只有連著 Win11（w2agent）時能按；關視窗／關程式會先停轉送（w2agent 還原 proxy）。
 - 防呆：擷取中不能切 OS、不能開 Windows 更新；切 OS 重開中按 ▶／⚡ 會擋下（「測試主機正在切換 OS／重開」）。pclink 的自動重連不受影響（擷取中照樣重連）。
 - 打包：`ScopeWaveSaver.spec` 加 `u2core.pilltoggle／boottime／wininspect`、`win11host`、`lrc_win` 的 `hostcmd／ssst_theme／win_update／win_update_ui`。
 - 測試：`tests` 151 passed；`gui_smoke_simple.py` 9 passed（新增：OS 列各控制項 `winfo_ismapped` 且高度 > 4、示範模式切換鈕停用、沒連 Win11 時 Windows 更新擋下並說原因、假 Win11 連線時視窗打得開、面板按鈕與記錄框都有顯示、再按不開第二個）。**未實機（實際切換重開、Windows Update 轉送／安裝）。**
+## 0.040 示波器 P 量測：CH1–CH11 Mean、CH9／CH10 Rise＋Δ Time（2026-12-05 使用者：「CH1–CH11 P measurement 示波器要 mean；CH9/10 要有 rise time、delta time」）
+
+- 12 CH 編號同 All in Test 通道表：主 8208HD C1–C8 = CH1–CH8（CORE…RSTn），輔 6104B C1–C4 = CH9–CH12（VIN、VBUS、BUSPG、IBUS）。
+- 每次「▶／⚡ 開始」時寫到兩台（`pmeas.fixed_rows` → `pmeas.setup`，送完讀回比對，不一致寫記錄）：
+  - **8208HD** P1–P8 = Mean C1–C8（CH1–CH8）；P9–P12 關閉。
+  - **6104B** P1–P3 = Mean C1–C3（CH9 VIN、CH10 VBUS、CH11 BUSPG）；P4／P5 = Rise C1 VIN／C2 VBUS（10–90 %）；P6 = **Δ Time VIN → VBUS**（DeltaTimeAtLevel 90 %／90 %、斜率 Both，跟 Rail 時序整理表 Δt 同門檻）；P7–P8 關閉。CH12 IBUS 不量。
+  - 兩台都開統計（`app.Measure.StatsOn`），畫面上每個 P 下面有 mean／min／max。
+- 每次擷取讀回示波器 Pn 值，並用同一筆波形 PC 計算比對（容許 1 %）→ 各次資料夾 `####_P量測.csv`、整輪 `P量測整理.csv`、`info.json` 的 `pmeas`；記錄列一行「VIN Rise／VBUS Rise／VIN → VBUS Δt」。HTML 報告版面不動。
+- 測試：新增 `tests/test_pmeas_fixed.py`（P 列配置、送出指令、模擬擷取存出 14 列：Mean CH1–CH11、Rise VIN／VBUS、Δt CH9→CH10）。**未實機**：`StatsOn`、6104B 的 Rise／DeltaTimeAtLevel 依手冊（8208HD 的 Mean／Rise 已在 All in Test 實機確認過）。
 
 ## 0.038 每個 case 完 PS_ON 重開主機再跑下一個 ARB（2026-12-04 使用者：「每次完一個 test case，就重開機上下一個 arb，不然會有 vbus 存在 1v 問題」）
 
