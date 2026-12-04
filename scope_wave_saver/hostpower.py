@@ -16,7 +16,7 @@ from __future__ import annotations
 import time
 
 OFF_S = 10.0          # PS_ON# 放開至少多久（ATX 電源完全關閉）
-DROP_S = 40.0         # 等測試主機連線斷掉最多多久（pclink 偵測斷線要十幾秒）
+DROP_S = 40.0         # 等測試主機連線斷掉最多多久（12-04 實機：pclink 偵測斷線要 1 分多鐘，等不到就照樣開機）
 BOOT_S = 240.0        # 開機到 agent 重新連上最多多久
 SETTLE_S = 5.0        # 連上之後再等一下（Windows 列舉裝置）
 POLL_S = 1.0
@@ -72,13 +72,22 @@ def cycle(relay, state, log=print, stop_evt=None, off_s=OFF_S, drop_s=DROP_S, bo
         log(f"⏻ PS_ON# 拉低（開機），斷電 {t_on - t0:.0f} s"
             + ("" if gone else "（主機連線一直沒斷，可能繼電器沒接到 PS_ON#）")
             + f" → 等測試主機回來（最多 {boot_s:g} s）")
+        # 12-04 實機：PS_ON 放開 40 s 內 pclink 還是 "ok"（斷線偵測要 1 分多鐘）→ 開機後一定要先看到「斷線」，
+        # 再看到「連上」才算回來；不然會把舊連線當成已經開機完成。
+        seen_lost = gone
         while now() - t_on < boot_s:
             if stopped():
                 return False, "使用者停止"
             sleep(poll_s)
-            if state() == "ok" and (gone or now() - t_on > 30.0):
+            st = state()
+            if st != "ok":
+                seen_lost = True
+            elif seen_lost:
                 sleep(settle_s)
                 return True, f"測試主機重開完成：開機 {now() - t_on:.0f} s 後重新連上"
+        if not seen_lost:
+            return False, (f"PS_ON 放開／拉低後 {boot_s + (t_on - t0):.0f} s 測試主機連線一直沒斷 → "
+                           "繼電器可能沒接到 PS_ON#，或接法（NC／NO）設反")
         return False, f"測試主機重開後 {boot_s:g} s 內沒連回來 → 需人工處理"
     except Exception as e:  # noqa: BLE001
         return False, f"測試主機重開失敗：{type(e).__name__}: {e}"
