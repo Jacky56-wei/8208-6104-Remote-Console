@@ -9,6 +9,15 @@
 
 ## 更新紀錄
 
+## 0.026 認不到 NVMe → PS_ON 繼電器重開測試主機（2026-12-04 使用者：「你可以透過 PS_ON relay 去讓主機重開」）
+
+- 實機發現：測試主機重開後第一次斷電再上電（1.65／2.2／5 ms）認得回來，第二次（3.3／3.3／6 ms）rescan 就救不回來，跟 ramp 時間無關，要重開主機。
+- 新增 `scope_wave_saver/hostpower.py`：用 All in Test 共用的 USB 繼電器設定（`usbrelay.backend／serial`、`spor.relay_ch／relay_wiring`，預設 CH1、NC）把 PS_ON# 放開 → 等主機連線斷掉（至少 10 s）→ 拉低開機 → 等 w2agent／u2agent 連回（最多 240 s）。DUT VIN 不動；任何情況結束前都把 PS_ON# 拉回開機。
+- ④ 新增「⏻ 重開主機…」按鈕（確認後重開，回來自動 rescan）、「認不到 → PS_ON 繼電器重開測試主機再認」勾選（預設開）：
+  - 開始前 rescan 認不到 → 重開主機再認，認到才開始。
+  - case 後超過「最多等」還認不到（選「記 FAIL、繼續下一個」時）→ 這個 case 記 FAIL（說明加「PS_ON 重開測試主機後認到 OK／仍認不到」），重開後下一個 case 從乾淨狀態開始。
+- 測試：新增 `tests/test_host_reboot.py`（繼電器順序、主機沒回來、例外時一定拉回開機；開始前／case 後重開流程）。
+
 ## 0.025 下電移到 arm 示波器之前；主觸發 Either 讀回不對改送 VBS（2026-12-04 本機 Test ID 3）
 
 - 實機（0.024 之後）：case 1 先下電到 0.030 V、停 1 s，再 ramp up 到 3.3 V，DUT 真的斷電再上電，NVMe 認回 Gen5 x4 OK；但主還是沒觸發（強制擷取）。原因：下電是在 arm 兩台示波器**之後**才做，示波器先看到放電的下降沿。改成 arm 之前先下電（`capture._arb_prepare`），示波器抓的是 ARB 的 ramp。
