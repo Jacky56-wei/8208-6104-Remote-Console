@@ -2286,19 +2286,37 @@ class WaveSaverUI(tk.Tk):
             self.cap.stop()
             if self.cap.running and self.cap.cfg.get("arb"):
                 self.cap.th.join(3.0)                 # 等 N6705 安全中止送完
-        for ln in list(self.links.values()) + ([self.psu] if self.psu else []):
-            ln.close()
-        try:                                          # 放開測試主機的 COM／網路連線（下次開程式再自動連）
-            if self.pclink is not None:
-                self.pclink.close_all()
-        except Exception:  # noqa: BLE001
-            pass
+        # 2026-12-04 本機：6104B 背景重連卡在 VISA（USB 找不到／別的 VISA 工具在掃描），按 ✕ 關程式整個畫面卡死，
+        # 只能工作管理員結束 → 關儀器、放開測試主機改在背景做，最多等 QUIT_WAIT_S 秒，卡住也照樣關視窗、結束程式
+        links = list(self.links.values()) + ([self.psu] if self.psu else [])
+        pcl = self.pclink
+
+        def close_all():
+            for ln in links:
+                try:
+                    ln.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            try:                                      # 放開測試主機的 COM／網路連線（下次開程式再自動連）
+                if pcl is not None:
+                    pcl.close_all()
+            except Exception:  # noqa: BLE001
+                pass
+        th = threading.Thread(target=close_all, daemon=True)
+        th.start()
+        th.join(QUIT_WAIT_S)
+        self._quit_hung = th.is_alive()
+        if self._quit_hung:
+            self._log_line(f"{_dt.datetime.now():%H:%M:%S}  關程式：儀器關閉 {QUIT_WAIT_S:g} s 內沒結束（VISA 卡住）→ 直接結束程式")
         try:
             self._persist_sash()
             self.ui_store.save()
         except Exception:  # noqa: BLE001
             pass
         self.destroy()
+
+
+QUIT_WAIT_S = 4.0          # 關程式時等儀器關閉最多幾秒（VISA 卡住也不讓視窗卡死）
 
 
 def set_sim_window(t0_ms, t1_ms):
@@ -2369,6 +2387,8 @@ def main(argv=None):
             app._quit()
         app.after(int(a.shot_after * 1000), shot)
     app.mainloop()
+    if getattr(app, "_quit_hung", False):              # 儀器關閉卡住的背景執行緒會讓 Python 不結束 → 直接結束行程
+        os._exit(0)
 
 
 if __name__ == "__main__":
