@@ -232,12 +232,14 @@ class Capture:
                         self.emit("captured", {"seq": seq, "N": n_tot, "missed": True, "msg": str(e), "arb": self._arb_txt,
                                                "nvme": getattr(self, "_nvme_last", None)})
                         seq += 1
+                        self._reboot_between(seq - 1, n_tot)
                     else:
                         self.log(f"⚠ 第 {seq} 次：{e} → 重新 arm")
                     continue
                 self.done = seq
                 self.emit("captured", res)
                 seq += 1
+                self._reboot_between(seq - 1, n_tot)
         except Stopped:
             pass
         except Exception as e:  # noqa: BLE001
@@ -666,6 +668,37 @@ class Capture:
             self.log(f"{'✓' if r2.get('result') == NV.OK else '⚠'} 第 {seq} 次：重開測試主機後認碟 {r2.get('result')}"
                      f"　找到 {r2.get('found', 0)} 顆　link {r2.get('link') or '—'}")
         return {"ok": True, "msg": msg, "res": r2}
+
+    def _reboot_between(self, seq, n_tot):
+        """2026-12-04 使用者：「每次完一個 test case，就重開機上下一個 arb，不然會有 VBUS 存在 1 V 問題」
+        （Host 開著時 PERST#／CLKREQ#／PEWAKE# 經 DUT 端 10 kΩ pull-up 反灌到 P_SB＝VBUS，DUT VIN 關了 VBUS 還停在約 1 V，
+        DUT 沒有真的斷電）。→ 每個 case 結束、還有下一個 case：PS_ON 放開（主機整機斷電，反灌來源消失），
+        斷電期間 DUT VIN 放電到 0 V 並停在 0 V，主機開機、連回來後才跑下一個 ARB。最後一個 case 不重開。"""
+        cfg = self.cfg.get("nvme") or {}
+        fn = cfg.get("reboot_each")
+        if not callable(fn) or not self._arb_on() or self.stop_evt.is_set() or (n_tot > 0 and seq >= n_tot):
+            return
+        self.emit("progress", {"n": self.done, "N": n_tot, "seq": seq + 1, "state": "nvme",
+                               "msg": f"第 {seq} 個 case 完 → PS_ON 重開測試主機（DUT VIN 0 V，避免 VBUS 殘留 1 V）"})
+        self.log(f"⏻ 第 {seq} 個 case 完 → PS_ON 重開測試主機，主機斷電期間 DUT VIN 放電到 0 V（避免 PERST# 反灌 VBUS 約 1 V）")
+        from . import n6705 as N
+        chans = [int(x["ch"]) for x in (self.cfg.get("arb") or {}).get("chans") or []]
+
+        def dut_off():
+            out = []
+            for ch in chans:
+                try:
+                    v, _t = self.psu.call(lambda d, ch=ch: N.discharge(d, ch, 0.1, hold_s=1.0, stop_evt=self.stop_evt))
+                    self._arb_end[ch] = 0.0
+                    out.append(f"CH{ch} 放電到 {'—' if v is None else f'{v:.3f}'} V、停在 0 V")
+                except Exception as e:  # noqa: BLE001
+                    out.append(f"CH{ch} 放電失敗：{e}")
+            return ("⏬ 主機斷電期間 DUT VIN：" + "；".join(out)) if out else ""
+        try:
+            ok, msg = fn(self.log, self.stop_evt, during_off=dut_off if self.psu is not None and chans else None)
+        except Exception as e:  # noqa: BLE001
+            ok, msg = False, f"測試主機重開失敗：{type(e).__name__}: {e}"
+        self.log(("✓ " if ok else "⚠ ") + msg + ("" if ok else " → 照樣跑下一個 case"))
 
     def _dut_cycle_fn(self):
         """12-04 實機 Test ID 10：80 % VIN 掉碟後，只重開主機（SSD 一直有電、沒 POR）之後每個 case 都認不到。

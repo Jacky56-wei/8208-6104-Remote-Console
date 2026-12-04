@@ -20,7 +20,7 @@ except Exception:  # noqa: BLE001
     HAVE_U2 = False
 
 
-def _run(sim_seq, gate_s, cases=(0, 1), pre=False, gate_fail=None):
+def _run(sim_seq, gate_s, cases=(0, 1), pre=False, gate_fail=None, extra_nvme=None):
     from scope_wave_saver.capture import Capture
     from scope_wave_saver.lecroy import SimBus, SimScope
     from scope_wave_saver.link import Link
@@ -39,7 +39,7 @@ def _run(sim_seq, gate_s, cases=(0, 1), pre=False, gate_fail=None):
                trig={"src": "C8", "level": 6.0, "slope": "NEG"}, trig_text="",
                nvme={"on": True, "sim": True, "host": "sim", "auto": True, "settle_s": "0.1", "timeout_s": "1",
                      "retries": "0", "wait_s": 0.1, "gate": True, "gate_s": gate_s, "sim_seq": sim_seq, "pre": pre,
-                     **({"gate_fail": gate_fail} if gate_fail else {})},
+                     **({"gate_fail": gate_fail} if gate_fail else {}), **(extra_nvme or {})},
                force_on_miss=True, autoscale_on_miss=False, autoscale={}, html=True,
                arb={"chans": [{"ch": 3, "label": "CH3", "tpl": "SV11", "p": p, "keep_v": 12.0}], "sweep_mode": "each",
                     "nsweep": len(cases), "cases": list(cases), "end": "off"})
@@ -128,3 +128,25 @@ class DowngradeNoLoopTest(unittest.TestCase):
         self.assertEqual(len(rows), 2, logs[-6:])
         self.assertEqual([r["NVMe 判定"] for r in rows], ["OK", "降速"])   # 以前會再 rescan 變成 OK
         self.assertFalse(any("再 rescan 第" in x for x in logs))
+
+
+@unittest.skipUnless(HAVE_U2, "需要 Autotest_tool u2core（U2_TOOL_DIR）")
+class RebootEachCaseTest(unittest.TestCase):
+    """12-04「每次完一個 test case，就重開機上下一個 arb，不然會有 VBUS 存在 1 V 問題」"""
+    def test_reboot_between_cases(self):
+        calls = []
+
+        def fake_reboot(log, stop_evt, during_off=None):
+            calls.append("reboot")
+            if during_off is not None:
+                calls.append(during_off())
+            return True, "測試主機已重開（模擬）"
+        cap, rows, logs = _run("ok,ok,ok,ok", gate_s=30, cases=(0, 1, 2), extra_nvme={"reboot_each": fake_reboot})
+        self.assertEqual(len(rows), 3, logs[-6:])
+        self.assertEqual(calls.count("reboot"), 2)                   # 3 個 case → 中間重開 2 次（最後一個不重開）
+        self.assertTrue(all("CH3 放電到" in c and "停在 0 V" in c for c in calls if c != "reboot"), calls)
+        self.assertTrue(any("PS_ON 重開測試主機" in x for x in logs))
+
+    def test_off_by_default_none(self):
+        cap, rows, logs = _run("ok,ok,ok", gate_s=30, cases=(0, 1))
+        self.assertFalse(any("PS_ON 重開測試主機，主機斷電期間" in x for x in logs))
