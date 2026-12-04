@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.035 進度計時器會走（2026-12-04 本機 Test ID 10）
+
+- 0.034 實機：「已 m:ss／總計」停在收到上一個訊息的時間不動。原因是計時器在 `cap.start()` 之前啟動，那時 running 還是 False 就停了；改到 start 之後。開始前認碟（還沒有 case）也會更新總計。
+- 進度列「等測試主機 rescan 認盤：等測試主機 rescan 認盤」重複的字拿掉。
+- 檔案：`gui.py`；測試 `tests/test_tid10_report.py::ProgTickTest`。全部 144 passed、GUI 煙霧 OK。
+
 ## 0.034 每個 test case 的進度；link 降速不再一直 rescan／重開主機（2026-12-04 使用者：「每個在跑test case 沒有進度嗎?」）
 
 - ① case 表多一欄「進度」：跑中顯示「▶ 認碟中／ARB 跑中／等觸發／存檔中 + 已花時間」（底色標出目前那列），跑完「✓ PASS Gen5 x4 1:23」或「✗ 降速／未觸發／中止」。

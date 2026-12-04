@@ -253,3 +253,22 @@ class CaseProgressTest(unittest.TestCase):
         a.geometry("1920x1080")
         a.update()
         self.assertIn("stat", tv["displaycolumns"] if tv["displaycolumns"] != ("#all",) else tv["columns"])
+
+
+class ProgTickTest(unittest.TestCase):
+    """12-04 實機：「已花時間／總計」不會動 → 計時器要在擷取開始後才啟動，開始前認碟（還沒有 case）也要走"""
+    def test_tick_updates_total(self):
+        from scope_wave_saver import gui as G
+        a = G.WaveSaverUI(demo=True, settings=os.path.join(tempfile.mkdtemp(), "s.json"))
+        self.addCleanup(lambda: a.destroy())
+
+        class Cap:
+            running = True
+            cfg = {"count": 7}
+        a.cap = Cap()
+        a._run_tpl, a._run_case, a._run_t0, a._run_t00 = None, None, None, G.time.monotonic() - 65
+        a._prog_d = {"n": 0, "N": 7, "seq": 0, "state": "nvme", "msg": "等測試主機 rescan 認盤"}
+        a._prog_tick()
+        self.assertIn("總計 1:05", a.v_prog.get())
+        self.assertNotIn("認盤：等測試主機", a.v_prog.get())
+        a.cap.running = False

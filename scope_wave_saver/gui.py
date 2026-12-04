@@ -2269,11 +2269,11 @@ class WaveSaverUI(tk.Tk):
         if self._run_tpl:
             self._case_stat[self._run_tpl] = {}
             self._case_fill()
-        self._prog_tick()
         self._head_text()
         self._rail_fill([])
         self.v_rail_note.set("電壓 V、時間 ms；擷取中…")
         self.cap.start()
+        self._prog_tick()                 # 要在 cap.start() 之後：之前 running 還是 False，計時器一開始就停掉（12-04 實機）
 
     def stop_capture(self):
         if self.cap is not None:
@@ -2289,7 +2289,7 @@ class WaveSaverUI(tk.Tk):
             cur = (f"　·　跑第 {d['seq']}{'' if N <= 0 else f' / {N}'} 個" + (f"（{d['case_txt']}）" if d.get("case_txt") else "")
                    + f" 已 {self._mmss(getattr(self, '_run_t0', None))}")
         tot = f"　·　總計 {self._mmss(getattr(self, '_run_t00', None))}" if getattr(self, "_run_t00", None) else ""
-        return f"{cnt}{cur}　·　{st}" + (f"：{msg}" if msg else "") + tot + f"　·　最後觸發 {self._cap_last}"
+        return f"{cnt}{cur}　·　{st}" + (f"：{msg}" if msg and msg != st else "") + tot + f"　·　最後觸發 {self._cap_last}"
 
     @staticmethod
     def _mmss(t0):
@@ -2318,11 +2318,12 @@ class WaveSaverUI(tk.Tk):
         if self.cap is None or not self.cap.running:
             return
         d = getattr(self, "_prog_d", None)
-        if d and self._run_t0 is not None:
+        if d:
             N = self.cap.cfg["count"]
             st = d.get("state", "")
             self.v_prog.set(self._prog_text(d.get("n", 0), N, st, d.get("msg", ""), d))
-            self._case_mark(self._run_case, f"▶ {self.STATE_SHORT.get(st, st)} {self._mmss(self._run_t0)}", "st_run")
+            if self._run_t0 is not None:
+                self._case_mark(self._run_case, f"▶ {self.STATE_SHORT.get(st, st)} {self._mmss(self._run_t0)}", "st_run")
         try:
             self.after(1000, self._prog_tick)
         except tk.TclError:
