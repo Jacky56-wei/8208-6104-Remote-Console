@@ -116,30 +116,59 @@ if __name__ == "__main__":
 
 
 class PsuChannels(unittest.TestCase):
-    """12-02 實機：N6705C 只有 CH1、CH3 有模組；OUTP? (@2) 不回應 → 每 11 s VISA 逾時、一直斷線重連"""
+    """12-02／12-04 實機：N6705C 只有 CH1、CH3 有模組；OUTP? (@2) 不回應 → 每 11 s VISA 逾時、一直斷線重連。
+    12-04：SYST:CHAN:LIST? 讀不到 → 以前當成 4 個都有，又回到每 11 s 斷線 → 改成逐一短逾時偵測"""
+
+    class Inst:
+        def __init__(self, mods=None, mod_ok=True):
+            self.timeout = 10000
+            self.mods = {1: "N6762A", 3: "N6762A"} if mods is None else mods
+            self.mod_ok, self.asked, self.timeouts, self.cleared = mod_ok, [], [], 0
+
+        def query(self, c):
+            self.asked.append(c)
+            self.timeouts.append(self.timeout)
+            ch = int(c.split("@")[1].rstrip(")")) if "@" in c else 0
+            if ch and ch not in self.mods:
+                raise TimeoutError("VI_ERROR_TMO")                 # 沒插模組：不回應
+            if c.startswith("SYST:CHAN:MOD?"):
+                if not self.mod_ok:
+                    raise RuntimeError("-113 Undefined header")
+                return self.mods[ch]
+            return "1" if ch == 3 else "0"
+
+        def clear(self):
+            self.cleared += 1
+
+        def write(self, c):
+            pass
 
     class Dev:
         sim = False
 
-        def __init__(self, reply="(@1,3)"):
-            self.reply, self.asked = reply, []
+        def __init__(self, inst):
+            self.inst = inst
 
         def q(self, c):
-            self.asked.append(c)
-            if c == "SYST:CHAN:LIST?":
-                if self.reply is None:
-                    raise RuntimeError("no")
-                return self.reply
-            if c in ("OUTP? (@2)", "OUTP? (@4)"):
-                raise TimeoutError("VI_ERROR_TMO")
-            return "1" if c == "OUTP? (@3)" else "0"
+            return self.inst.query(c)
 
     def test_only_installed_channels_polled(self):
-        d = self.Dev()
+        inst = self.Inst()
+        d = self.Dev(inst)
         self.assertEqual(n6705.output_states(d), {1: False, 3: True})
-        self.assertNotIn("OUTP? (@2)", d.asked)
+        self.assertEqual(n6705.module_models(d), {1: "N6762A", 3: "N6762A"})
+        n0 = len(inst.asked)
         n6705.output_states(d)
-        self.assertEqual(d.asked.count("SYST:CHAN:LIST?"), 1)       # 同一次連線只問一次
+        self.assertEqual(len(inst.asked) - n0, 2)                       # 之後只問 CH1、CH3
+        self.assertNotIn("OUTP? (@2)", inst.asked[n0:])
+        self.assertTrue(all(t == n6705.PROBE_MS for t in inst.timeouts[:n0 - 2]))   # 偵測用短逾時
+        self.assertEqual(inst.timeout, 10000)                           # 偵測完還原
+        self.assertGreaterEqual(inst.cleared, 2)                        # 沒回應的通道清掉卡住的讀取
 
-    def test_list_unreadable_falls_back_to_all(self):
-        self.assertEqual(n6705.installed_channels(self.Dev(reply=None)), (1, 2, 3, 4))
+    def test_mod_query_unsupported_uses_outp(self):
+        d = self.Dev(self.Inst(mod_ok=False))
+        self.assertEqual(n6705.installed_channels(d), (1, 3))
+        self.assertEqual(n6705.module_models(d), {})
+
+    def test_nothing_answers_falls_back_to_all(self):
+        self.assertEqual(n6705.installed_channels(self.Dev(self.Inst(mods={}))), (1, 2, 3, 4))

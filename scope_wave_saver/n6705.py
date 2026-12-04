@@ -208,53 +208,84 @@ def start(dev, chans, output_on=True):
     return cmds
 
 
+PROBE_MS = 1500        # 開機偵測各通道時的短逾時（沒插模組的通道不回應，不要等滿 10 s）
+
+
+def _short_q(dev, cmd, ms=PROBE_MS):
+    """短逾時查詢：逾時 / 錯誤 → None；逾時後 viClear 清掉卡住的讀取，再讀 SYST:ERR? 清錯誤佇列"""
+    inst = getattr(dev, "inst", None)
+    if inst is None or getattr(dev, "sim", False):
+        try:
+            return str(dev.q(cmd)).strip()
+        except Exception:  # noqa: BLE001
+            return None
+    old = inst.timeout
+    try:
+        inst.timeout = ms
+        return str(inst.query(cmd)).strip()
+    except Exception:  # noqa: BLE001
+        try:
+            inst.clear()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            inst.write("*CLS")
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+    finally:
+        try:
+            inst.timeout = old
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def probe_channels(dev):
+    """逐一偵測 CH1–CH4（2026-12-04 實機：以前用 SYST:CHAN:LIST? 讀不到 → 當成 4 個通道都有 → 每 0.5 s 問
+    OUTP? (@2/4) 沒回應 → 每 11 s 一次 VI_ERROR_TMO，N6705 一直「斷線→重連」，ARB 跑不了）。
+    每個通道先問 SYST:CHAN:MOD? (@n)（N6705C 手冊 SYSTem:CHANnel:MODel?），讀不到再問 OUTP? (@n)；
+    都用 1.5 s 短逾時，沒回應 = 沒插模組。→ (有模組的通道 tuple, {ch: 型號})；結果記在 dev 上，同一次連線只問一次。"""
+    got = getattr(dev, "_probe", None)
+    if got is not None:
+        return got
+    chans, mods = [], {}
+    for ch in (1, 2, 3, 4):
+        r = _short_q(dev, f"SYST:CHAN:MOD? (@{ch})")
+        name = (r or "").strip().strip('"')
+        if name and name.upper() not in ("0", "NONE", ""):
+            chans.append(ch)
+            mods[ch] = name
+            continue
+        o = _short_q(dev, f"OUTP? (@{ch})")
+        if o is not None and o.split(",")[0].strip().upper() in ("0", "1", "ON", "OFF", "+0", "+1"):
+            chans.append(ch)
+    res = (tuple(chans) or (1, 2, 3, 4), mods)
+    try:
+        dev._probe = res
+        dev._chans = res[0]
+        dev._mods = mods
+    except Exception:  # noqa: BLE001
+        pass
+    return res
+
+
 def installed_channels(dev):
-    """有插模組的通道（SYST:CHAN:LIST? → 例 (@1,3)）；讀不到 → (1, 2, 3, 4)。結果記在 dev 上，同一次連線只問一次。
-    2026-12-02 實機：N6705C 只有 CH1、CH3 有模組，問 OUTP? (@2) 沒有回應 → 每 11 s 一次 VI_ERROR_TMO、
-    N6705 一直「斷線→重連」，擷取每次在 arm 時被打斷，ARB 從沒跑。"""
+    """有插模組的通道（probe_channels）；同一次連線只偵測一次"""
     got = getattr(dev, "_chans", None)
     if got:
         return got
-    import re
-    chans = (1, 2, 3, 4)
-    try:
-        r = str(dev.q("SYST:CHAN:LIST?"))
-        nums = tuple(sorted({int(x) for x in re.findall(r"\d+", r.split("@", 1)[-1]) if 1 <= int(x) <= 4}))
-        if nums:
-            chans = nums
-    except Exception:  # noqa: BLE001
-        pass
-    try:
-        dev._chans = chans
-    except Exception:  # noqa: BLE001
-        pass
-    return chans
+    return probe_channels(dev)[0]
 
 
 SIM_MODS = {1: "N6762A", 2: "N6754A", 3: "N6762A", 4: "N6731B"}   # 示範模式的模組
 
 
 def module_models(dev, chans=None):
-    """各通道插的模組型號：SYST:CHAN:MOD? (@1,3) → 「N6762A,N6762A」→ {1: "N6762A", 3: "N6762A"}
-    （N6705C 手冊 SYSTem:CHANnel:MODel?；2026-12-02 使用者：「CH1/CH2/CH3/CH4 那個輸出，模組名也要有」）。
-    只問有模組的通道（沒插的通道會逾時）；讀不到 → {}。結果記在 dev 上，同一次連線只問一次。"""
+    """各通道插的模組型號 {ch: 型號}（probe_channels 一起讀；2026-12-02 使用者：「CH1/CH2/CH3/CH4 那個輸出，模組名也要有」）"""
     got = getattr(dev, "_mods", None)
     if got is not None:
         return got
-    chans = tuple(chans or installed_channels(dev))
-    out = {}
-    try:
-        r = str(dev.q(f"SYST:CHAN:MOD? (@{','.join(str(c) for c in chans)})"))
-        names = [x.strip().strip('"') for x in r.split(",")]
-        if len(names) == len(chans):
-            out = {c: n for c, n in zip(chans, names) if n and n not in ("0", "NONE")}
-    except Exception:  # noqa: BLE001
-        out = {}
-    try:
-        dev._mods = out
-    except Exception:  # noqa: BLE001
-        pass
-    return out
+    return probe_channels(dev)[1]
 
 
 def output_states(dev, chans=None):
