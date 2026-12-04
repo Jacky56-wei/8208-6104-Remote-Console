@@ -9,6 +9,13 @@
 
 ## 更新紀錄
 
+## 0.030 認碟救回：主機斷電期間 DUT VIN 也上下電（2026-12-04 本機 Test ID 10）
+
+- 實機 Test ID 10（VIN 3.3 V，80～120 %）：80 %（2.64 V）就掉碟；之後 85 %、90 %、95 % 即使 PS_ON 重開測試主機也都認不到。原因：VIN 一直沒回到 0 V，SSD 沒有 POR（主機重開不會重開 SSD）。
+- `hostpower.cycle(during_off=…)`：PS_ON 放開後、拉低開機前先做 `during_off()`。
+- `capture._dut_cycle_fn`：ARB 測試認碟救回時，主機斷電期間 N6705 把 DUT VIN 放電到 0 V、停 1 s，再回到這個 case 結束時的電壓（例 margin 的 2.97 V），SSD 跟主機一起重新開機，下一個 case 從乾淨狀態開始。
+- 測試：`tests/test_host_reboot.py` 加 2 項（順序：放開之後、拉低之前；log 有「回到 3.3 V」）；134 passed。
+
 ## 0.029 每個 Test ID 報告都加 Power Sequence 總表（2026-12-04 使用者貼人工報告：「改為上下圖合在一起」「這個 UI 內 Test ID report 都改這樣子，因為訊號都量一樣，但 test case 要變動」）
 
 - HTML 報告新增「Power Sequence · Test ID…（VIN x V）」段落，照人工報告的排法：

@@ -45,6 +45,19 @@ class Clock:
 
 
 class CycleTest(unittest.TestCase):
+    def test_during_off_runs_before_power_on(self):
+        clk, r = Clock(), FakeRelay()
+        seen = []
+
+        def during():
+            seen.append(list(r.seq))
+            return "DUT 上下電"
+        logs = []
+        ok, _ = HP.cycle(r, self._state(clk, r), log=logs.append, sleep=clk.sleep, now=clk.now, settle_s=0, during_off=during)
+        self.assertTrue(ok)
+        self.assertEqual(seen, [[False]])                      # 放開之後、拉低之前
+        self.assertIn("DUT 上下電", logs)
+
     def _state(self, clk, relay, drop_after=12.0, boot_after=60.0):
         """模擬主機：PS_ON 放開後 drop_after 秒連線斷；拉低後 boot_after 秒連回"""
         st = {"off_at": None, "on_at": None}
@@ -123,8 +136,12 @@ def _run(sim_seq, reboot_result=True, pre=True, gate_s=2):
         assert ln.wait_up(timeout=10)
     calls, box = [], {}
 
-    def reboot(log, stop_evt):
+    def reboot(log, stop_evt, during_off=None):
         calls.append(1)
+        if during_off is not None:                # 跟實機一樣：主機斷電期間做 DUT 上下電
+            m = during_off()
+            if m:
+                log(m)
         if reboot_result:                       # 模擬：重開後認得到（之後一直 ok）
             box["cap"]._nv._seq_list = ["ok"]
             return True, "測試主機重開完成（假）"
@@ -167,6 +184,8 @@ class GateRebootTest(unittest.TestCase):
         self.assertEqual(cap.done, 2, txt[-600:])
         self.assertEqual(len(calls), 1)                       # 只有 case 1 認不到才重開
         self.assertEqual(cap.gate_fails, [1])
+        # 12-04 Test ID 10：主機斷電期間 DUT VIN 也放電到 0 V、再回到這個 case 的電壓
+        self.assertTrue(any("主機斷電期間 DUT 也上下電" in x and "回到 3.3 V" in x for x in logs), txt[-800:])
         self.assertTrue(any("PS_ON 重開" in x or "重開測試主機後" in x for x in logs), txt[-600:])
 
     def test_reboot_failure_reported(self):
