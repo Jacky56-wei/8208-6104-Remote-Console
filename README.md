@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.024 rail 平均算太久：擷取卡在「讀波形／存檔」（2026-12-04 本機）
+
+- 實機跑 Test ID 3 case 1：波形 10:52 存完，之後 5 分鐘以上沒動（沒寫 summary、沒進認碟）。原因：`sequencing.steady_mean` 用「1 % 長度」的移動平均（1–2 M 點 → 1–2 萬點視窗），`np.convolve` 是 O(N×n)，12 個通道要算好幾分鐘。
+- 改成累加和 O(N)（`sequencing.movavg_valid`，結果跟 convolve 一樣）；`waveview._movavg` 一起改。1 M／2 M 點 × 12 通道：約 40 s → 0.5 s（雲端機）。
+- 測試：新增 `tests/test_movavg_speed.py`（結果跟 convolve 一致、全尺寸 analyze < 8 s）。
+
 ## 0.023 主 C8 改 VIN 當觸發、輔 C1 改 RSTn；認不到 NVMe 可記 FAIL 繼續（2026-12-04 使用者：「主 ch8 改 VIN 當 trigger，slave ch1 改為 rstn」「會看到 ramp 超出一定值就會認不到 nvme」）
 
 - 接線（`rails.NAMES`）：主 8208HD C8 = **VIN**（主觸發）、輔 6104B C1 = **RSTn**；bus name、圖例、時序表、CSV、報告都照新接線。新增 `rails.TRIG_NAME`、`rails.find(name)`。

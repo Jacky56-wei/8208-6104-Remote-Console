@@ -44,7 +44,8 @@ def _movavg(y, n):
     if n < 2 or len(y) < 2 * n:
         return y
     yp = np.pad(y, (n // 2, n - 1 - n // 2), mode="edge")
-    return np.convolve(yp, np.ones(n) / n, mode="valid")
+    from .sequencing import movavg_valid
+    return movavg_valid(yp, n)
 
 
 def change_span(t, y):
