@@ -9,7 +9,7 @@
   ④ 自動認碟：測試主機 agent（Windows w2agent／Linux u2agent，u2core.pclink 開程式自動連線）NVMe rescan
      （手動 ↻、上電／ARB 後自動 rescan 判定）
   右欄：兩台實機畫面（SCREEN_DUMP 上下接合）、Rail 時序整理、NVMe 認碟表（擷取結果卡 12-02 拿掉）
-拿掉：DUT 規格／設計表判比、通道＋bus name 表、P1–P24、上電時序、突波雜訊、合一張、讀回／寫入儀器設定。
+拿掉：DUT 規格／設計表判比、通道＋bus name 表、P1–P24 設定表（12-05 起改固定 P：CH1–CH11 Mean、CH9／CH10 Rise、Δt VIN→VBUS）、上電時序、突波雜訊、合一張、讀回／寫入儀器設定。
 
     U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui            ← 接實機（預設）
     U2_TOOL_DIR=<Autotest_tool 路徑> python -m scope_wave_saver.gui --demo     ← 示範（模擬示波器＋模擬 N6705）
