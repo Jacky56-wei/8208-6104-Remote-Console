@@ -9,6 +9,12 @@
 
 ## 更新紀錄
 
+## 0.025 下電移到 arm 示波器之前；主觸發 Either 讀回不對改送 VBS（2026-12-04 本機 Test ID 3）
+
+- 實機（0.024 之後）：case 1 先下電到 0.030 V、停 1 s，再 ramp up 到 3.3 V，DUT 真的斷電再上電，NVMe 認回 Gen5 x4 OK；但主還是沒觸發（強制擷取）。原因：下電是在 arm 兩台示波器**之後**才做，示波器先看到放電的下降沿。改成 arm 之前先下電（`capture._arb_prepare`），示波器抓的是 ARB 的 ramp。
+- `_apply_trig`：斜率 Either 送 `TRIG_SLOPE WINDOW` 後讀回不是 Either → 改送 `VBS ... Slope = "Either"`（跟 `settings.write_trigger` 一樣）；還是不對就記一次警告。
+- 測試：`tests/test_ramp_discharge.py` 加「下電在 arm 之前、ramp 有觸發（不是強制擷取）」，舊程式會失敗。
+
 ## 0.024 rail 平均算太久、Ramp up 前沒真的下電（2026-12-04 本機 Test ID 3 case 1）
 
 - 實機跑 Test ID 3 case 1：波形 10:52 存完，之後 5 分鐘以上沒動（沒寫 summary、沒進認碟）。原因：`sequencing.steady_mean` 用「1 % 長度」的移動平均（1–2 M 點 → 1–2 萬點視窗），`np.convolve` 是 O(N×n)，12 個通道要算好幾分鐘。
