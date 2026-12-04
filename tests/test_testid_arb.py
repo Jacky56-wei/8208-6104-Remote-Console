@@ -29,8 +29,15 @@ except Exception:  # noqa: BLE001
 from scope_wave_saver import arbtpl as T
 
 
+U2_OLD = {"vin": "12", "SV5": {"v1": "4", "rv1": "9", "step": "0.5"},
+          "SV10": {"pct": "80/85/90/95/100/105/110/115/120"}}   # 12-04 前的 U.2 預設（預設改成 M.2 3.3 V 之後，這裡照舊測 U.2）
+
+
 def _defaults(tpl, **kw):
     p = {k: d for k, _l, d, _u, _s in T.FIELDS[tpl]}
+    if "vin" in p:
+        p["vin"] = U2_OLD["vin"]
+    p.update(U2_OLD.get(tpl, {}))
     p.update(kw)
     return p
 
@@ -62,7 +69,7 @@ class TestIdTemplateTest(unittest.TestCase):
 
     def test_sv10_uses_table_voltages_and_vmax(self):
         p = _defaults("SV10", dwell="0.1s")
-        got = [T.build("SV10", p, idx=i).steps[0][0] for i in range(T.n_sweep("SV10", p))]
+        got = [T.build("SV10", p, idx=i).steps[-1][0] for i in range(T.n_sweep("SV10", p))]   # 12-04：steps[0] = 0 V（冷開機）
         self.assertEqual(got, [v for _pct, v in SV.MARGIN])
         self.assertAlmostEqual(T.vmax("SV10", p), 14.4)
 
@@ -100,7 +107,7 @@ class TestIdTemplateTest(unittest.TestCase):
 
     def test_m2_vin(self):
         c = T.build("SV10", _defaults("SV10", vin="3.3"), idx=0)
-        self.assertAlmostEqual(c.steps[0][0], 3.3 * 0.8)
+        self.assertAlmostEqual(c.steps[-1][0], 3.3 * 0.8)
         c = T.build("SV12", _defaults("SV12", vin="3.3"), idx=0)
         self.assertAlmostEqual(min(s[0] for s in c.steps), 1.65)
 
@@ -109,7 +116,7 @@ class TestIdTemplateTest(unittest.TestCase):
 class ForcedCaptureTest(unittest.TestCase):
     """示範模式整段跑：SimBus ＋ 兩台 SimScope ＋ SimN6705 → Capture"""
 
-    def _run(self, tpl, p, force=True, plan=None):
+    def _run(self, tpl, p, force=True, plan=None, slope=None):
         from scope_wave_saver.capture import Capture
         from scope_wave_saver.lecroy import SimBus, SimScope
         from scope_wave_saver.link import Link
@@ -128,7 +135,7 @@ class ForcedCaptureTest(unittest.TestCase):
                  "6104B": [(1, "VIN"), (2, "VBUS"), (3, "BUSPG"), (4, "IBUS")]}
         cfg = dict(count=n, trig_timeout_s=0, base=base, prefix="t", chans=chans, fmt={"png": False, "trc": False, "csv": True,
                    "npz": False, "pm": False}, pm={}, rails=None, seq_on=True, legend="", trig={"src": "C8", "level": 0.9,
-                   "slope": T.TID_SLOPE[tpl]}, trig_text="", nvme={}, force_on_miss=force, autoscale_on_miss=force,
+                   "slope": slope or T.TID_SLOPE[tpl]}, trig_text="", nvme={}, force_on_miss=force, autoscale_on_miss=force,
                    autoscale=plan or {"6104B": [{"ch": 1, "vmax": 14.4}], "8208HD": [{"ch": 1, "vmax": 0.84}]},
                    arb={"chans": [{"ch": 3, "label": "VIN 12V", "tpl": tpl, "p": p, "keep_v": 12.0}], "sweep_mode": "each",
                         "nsweep": n, "end": "off"})
@@ -151,7 +158,7 @@ class ForcedCaptureTest(unittest.TestCase):
 
     def test_sv10_no_trigger_forced_and_saved(self):
         p = _defaults("SV10", pct="90/110", dwell="0.05s")
-        cap, logs = self._run("SV10", p)
+        cap, logs = self._run("SV10", p, slope="NEG")      # 12-04 起 Test ID 10 冷開機 RSTn ↑；用 ↓ 造「沒觸發」
         rows = self._rows(cap, "TestID_結果.csv")
         self.assertEqual([r["Case"] for r in rows], ["1", "2"])
         self.assertTrue(all(r["觸發"] == "未觸發 → 強制擷取" for r in rows))
@@ -172,7 +179,7 @@ class ForcedCaptureTest(unittest.TestCase):
 
     def test_force_off_keeps_old_behavior(self):
         p = _defaults("SV10", pct="90", dwell="0.05s")
-        cap, logs = self._run("SV10", p, force=False)
+        cap, logs = self._run("SV10", p, force=False, slope="NEG")
         rows = self._rows(cap, "TestID_結果.csv")
         self.assertEqual(rows[0]["觸發"], "未觸發（沒存波形）")
         self.assertEqual(glob.glob(os.path.join(cap.run_dir, "000*_*")), [])

@@ -3,6 +3,7 @@
 
   · arb_png  ：這個 ARB case 下載到 N6705 的波形（arbtpl.preview，跟 ② 預覽同一條）→ <序號>_ARB波形.png
   · wave_png ：兩台示波器這次擷取的各通道波形（PC 用存下來的資料畫，一通道一列、共用時間軸）→ <序號>_波形.png
+  · combined_png：主＋輔全部通道疊在同一張圖（12-04 使用者：「波形就要以 master＋slave 一起」）→ <序號>_波形_合併.png
 用 matplotlib Figure（不用 pyplot）→ 可以在擷取的背景執行緒畫。
 """
 from __future__ import annotations
@@ -84,3 +85,62 @@ def wave_png(waves, chans, units, slave, master, path, title=""):
                         hspace=0.08)
     fig.savefig(path)
     return path
+
+
+COMBO_COLORS = {"VIN": "#E0457B", "VBUS": "#8250DF", "BUSPG": "#3BB273", "IBUS": "#57606A", "CORE": "#0E9BD8",
+                "DDRVPP": "#BC4C00", "GPIO": "#9A6700", "DDRIO": "#0077B3", "PHYIO": "#6E40C9", "NFIO": "#1A7F37",
+                "NFCORE": "#CF222E", "RSTn": "#F2A100"}
+
+
+def combined_png(waves, chans, units, slave, master, path, title=""):
+    """主＋輔全部通道疊在同一張（同人工報告的 Power On 圖）：同一時間軸（觸發 = 0），電壓左軸、電流（A）右軸；
+    畫面超過 2 s → 時間用 s，否則 ms。"""
+    rows = [(m, ch, nm) for m in (slave, master) for ch, nm in chans.get(m, []) if (m, ch) in waves]
+    if not rows:
+        return None
+    span = max(float(np.max(waves[(m, ch)][0]) - np.min(waves[(m, ch)][0])) for m, ch, _ in rows)
+    k, unit = (1.0, "s") if span > 2.0 else (1e3, "ms")
+    fig = _fig(9.0, 4.2)
+    ax = fig.add_subplot(111)
+    axi = None
+    for i, (m, ch, nm) in enumerate(rows):
+        t, y = _decimate(*waves[(m, ch)])
+        u = (units.get(m) or {}).get(ch, "V")
+        col = COMBO_COLORS.get(nm, COLORS[i % len(COLORS)])
+        lab = f"{nm}（{'輔' if m == slave else '主'} C{ch}）"
+        if u == "A":
+            axi = axi or ax.twinx()
+            axi.plot(t * k, y, lw=0.6, color=col, alpha=0.35, label=lab + " A")   # 電流雜訊大 → 淡一點，不蓋住電壓
+        else:
+            ax.plot(t * k, y, lw=1.0, color=col, label=lab)
+    ax.axvline(0, color="#9A6700", lw=0.6, ls="--")
+    ax.set_xlabel(f"時間 ({unit})　觸發 = 0", fontsize=8)
+    ax.set_ylabel("V", fontsize=8)
+    ax.grid(alpha=0.25)
+    ax.tick_params(labelsize=7)
+    hs, ls = ax.get_legend_handles_labels()
+    if axi is not None:
+        axi.set_ylabel("A", fontsize=8)
+        axi.tick_params(labelsize=7)
+        h2, l2 = axi.get_legend_handles_labels()
+        hs, ls = hs + h2, ls + l2
+    ax.legend(hs, ls, fontsize=6.5, ncol=6, loc="upper center", bbox_to_anchor=(0.5, -0.14), frameon=False)
+    if title:
+        ax.set_title(title, fontsize=9, loc="left")
+    fig.subplots_adjust(left=0.07, right=0.94 if axi is not None else 0.98, top=0.92, bottom=0.30)
+    fig.savefig(path)
+    return path
+
+
+def tail_means(waves, chans, frac=0.25):
+    """各通道波形最後 frac 段的平均（Test Result 表的電壓；畫面最後一段 = 上電後的穩定值）→ {名稱: 值}"""
+    out = {}
+    for m, lst in chans.items():
+        for ch, nm in lst:
+            w = waves.get((m, ch))
+            if w is None or len(w[1]) < 4:
+                continue
+            y = np.asarray(w[1], float)
+            n = max(1, int(len(y) * frac))
+            out[nm] = round(float(np.mean(y[-n:])), 4)
+    return out

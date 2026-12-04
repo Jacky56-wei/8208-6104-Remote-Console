@@ -50,7 +50,7 @@ def settings_path():
 
 # 自動儲存的欄位（密碼不存）
 GATE_FAIL = ("記 FAIL、繼續下一個", "停止（留現場）")     # 認碟關卡逾時（12-04 使用者：ramp 超出一定值就會認不到 NVMe）
-SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
+SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay", "tdiv_s", "delay_s",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
              "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s", "nvme_gate_fail", "nvme_reboot",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
@@ -152,6 +152,12 @@ class WaveSaverUI(tk.Tk):
                     self.v[k].set(d[k])
                 except (tk.TclError, ValueError):
                     pass
+        for k, val in (d.get("arb_params") or {}).items():
+            if k in self.v:
+                try:
+                    self.v[k].set(val)
+                except (tk.TclError, ValueError):
+                    pass
         mt = re.match(r"\s*C(\d+)\s*(\S*)", str(d.get("trig_src", "")))
         if mt and 1 <= int(mt.group(1)) <= NCH[MASTER_DEF]:          # 12-04 接線改過：名字跟現在接線走
             c = int(mt.group(1))
@@ -192,6 +198,9 @@ class WaveSaverUI(tk.Tk):
             d["arb_custom"] = self._custom_get().to_dict()
         except Exception:  # noqa: BLE001
             pass
+        # 12-04：Test ID 參數（VIN 標稱、t1、margin %…）也存，重開程式不再變回預設（之前 VIN 每次回到 12）
+        d["arb_params"] = {k: var.get() for k, var in self.v.items()
+                           if k.startswith("arb_") and k.count("_") >= 2 and k.split("_")[1] in self._T.FIELDS}
         d["case_ovr"] = {k: v for k, v in getattr(self, "_case_ovr", {}).items() if v}
         d["case_n"] = {k: self._case_n.get(k) for k in d["case_ovr"]}
         try:
@@ -996,6 +1005,10 @@ class WaveSaverUI(tk.Tk):
     def _arb_preview(self):
         """Test ID：畫 case（多的只畫前 3＋後 3）；自訂：ArbPanel 自己有預覽，這裡只更新摘要"""
         self._arb_job = None
+        try:
+            self.autosave()                       # 12-04：參數改了就存（當掉／強制關也不會回到預設）
+        except Exception:  # noqa: BLE001
+            pass
         from u2core import arbmodule as AM
         T = self._T
         tpl = self.v["arb_tpl"].get()
@@ -1133,15 +1146,21 @@ class WaveSaverUI(tk.Tk):
         for txt, val in (("↑ Rising", "POS"), ("↓ Falling", "NEG"), ("↕ Either", "EITHER")):
             ttk.Radiobutton(sf, text=txt, value=val, variable=sv,
                             command=lambda: setattr(self, "_trig_slope_user", True)).pack(side="left", padx=(0, 14))
-        ttk.Label(sf, text="　T/div").pack(side="left")
-        ttk.Combobox(sf, textvariable=self._sv("tdiv", "0.001"), values=["0.0001", "0.0005", "0.001", "0.002", "0.005", "0.01",
-                                                                       "0.1", "0.5", "1"], width=7).pack(side="left", padx=(2, 0))
-        ttk.Label(sf, text="s　Delay").pack(side="left")
-        ttk.Entry(sf, textvariable=self._sv("delay", "-0.003"), width=8).pack(side="left", padx=(2, 0))
-        ttk.Label(sf, text="s").pack(side="left")
+        tdivs = ["0.0001", "0.0005", "0.001", "0.002", "0.005", "0.01", "0.02", "0.05", "0.1", "0.5", "1"]
+        # 12-04 使用者：「master:2.0ms;slave:10ms」→ 主、輔各自的時基
+        for tag, kt, kd, dt, dd in (("主", "tdiv", "delay", "0.002", "-0.003"), ("輔", "tdiv_s", "delay_s", "0.01", "-0.03")):
+            ttk.Label(sf, text=f"　{tag} T/div").pack(side="left")
+            ttk.Combobox(sf, textvariable=self._sv(kt, dt), values=tdivs, width=7).pack(side="left", padx=(2, 0))
+            ttk.Label(sf, text="s Delay").pack(side="left")
+            ttk.Entry(sf, textvariable=self._sv(kd, dd), width=8).pack(side="left", padx=(2, 0))
+            ttk.Label(sf, text="s").pack(side="left")
         self._sv("trig_mode", "SINGLE")
         b = ttk.Button(sf, text="⤒ 套用到兩台", style="U.Small.TButton", command=self.write_trigger)
         b.pack(side="left", padx=(14, 0))
+        b2 = ttk.Button(sf, text="⇩ 讀回兩台", style="U.Small.TButton", command=self.read_hv)
+        b2.pack(side="left", padx=(6, 0))
+        self.Tip(b2, "示波器目前的時基（T/div、Delay）讀回填進這裡，兩台各通道 V/div／Offset 記住（強制擷取後還原成這組，不做 Auto scale）。"
+                     "開程式連上時也會自動讀一次")
         self.Tip(b, "寫入兩台的時基（T/div、Delay）＋主觸發（通道／準位／斜率）＋主 Aux Out → 輔 EXT 同步；"
                     "不動通道、V/div。每次擷取前也會自動套用主觸發")
         r = ttk.Frame(f)
@@ -1244,14 +1263,53 @@ class WaveSaverUI(tk.Tk):
     def _legend(self):
         return ("輔：" + "  ".join(f"C{i + 1} {n}" for i, n in enumerate(NAMES[SLAVE_DEF]))
                 + "　｜　主：" + "  ".join(f"C{i + 1} {n}" for i, n in enumerate(NAMES[MASTER_DEF]))
-                + f"　｜　{self.v['tdiv'].get()} s/div  Delay {self.v['delay'].get()} s")
+                + f"　｜　主 {self.v['tdiv'].get()} s/div  Delay {self.v['delay'].get()} s"
+                + f"　輔 {self.v['tdiv_s'].get()} s/div  Delay {self.v['delay_s'].get()} s")
+
+    def _read_hv(self, m, dev):
+        """示波器目前的 H/V → UI：V/div／Offset 記在 self.scope_vhold[m]（強制擷取後還原）；主、輔各自的 T/div、Delay 填進 ③"""
+        from . import settings as ST
+        units = {i + 1: "A" for i, nm in enumerate(NAMES[m]) if nm in UNIT_A}
+        rows = [r for r in ST.read_vdiv(dev.q, m, units) if r.get("vdiv")]
+        if not hasattr(self, "scope_vhold"):
+            self.scope_vhold = {}
+        self.scope_vhold[m] = rows
+        msg = "V " + "、".join(f"C{r['ch']} {r['vdiv']:g}/div" for r in rows)
+        td = ST._num(dev.q("TIME_DIV?"))
+        dl = ST._num(dev.q("TRIG_DELAY?"))
+        if td:
+            kt, kd = ("tdiv", "delay") if m == self.master_model.get() else ("tdiv_s", "delay_s")
+
+            def put(td=td, dl=dl, kt=kt, kd=kd):
+                self.v[kt].set(f"{td:g}")
+                if dl is not None:
+                    self.v[kd].set(f"{dl:g}")
+            self.q_ui.put(("call", put))
+            msg = f"H {td:g} s/div、Delay {dl if dl is not None else '?'} s；" + msg
+        return True, msg
+
+    def read_hv(self):
+        """⇩ 讀回兩台：示波器目前 H/V → UI（T/div、Delay、記住各通道 V/div）"""
+        for m in (MASTER_DEF, SLAVE_DEF):
+            ln = self.links.get(m)
+            if ln is None or not ln.up:
+                continue
+
+            def job(m=m, ln=ln):
+                try:
+                    ok, msg = ln.call(lambda d: self._read_hv(m, d))
+                except Exception as e:  # noqa: BLE001
+                    ok, msg = False, str(e)
+                self._bg(m, "讀回 H/V", ok, msg)
+            threading.Thread(target=job, daemon=True).start()
 
     def write_trigger(self):
         """⤒ 套用到兩台：時基＋主觸發＋同步（settings.write_trigger；重連後重新套用）"""
         from . import settings as ST
         try:
             lv = float(self.v["trig_level"].get())
-            tb = {"tdiv": float(self.v["tdiv"].get() or 0) or None, "delay": float(self.v["delay"].get() or 0)}
+            tbs = {k: {"tdiv": float(self.v[kt].get() or 0) or None, "delay": float(self.v[kd].get() or 0)}
+                   for k, kt, kd in (("master", "tdiv", "delay"), ("slave", "tdiv_s", "delay_s"))}
         except ValueError as e:
             self.bg_result(self.master_model.get(), "套用觸發", False, f"數字不對：{e}")
             return
@@ -1259,7 +1317,7 @@ class WaveSaverUI(tk.Tk):
                 "mode": self.v["trig_mode"].get()}
         for m in (MASTER_DEF, SLAVE_DEF):
             role = "master" if m == self.master_model.get() else "slave"
-            cfg = {"role": role, "trig": trig, "timebase": tb}
+            cfg = {"role": role, "trig": trig, "timebase": tbs[role]}
 
             def job(m=m, cfg=cfg):
                 try:
@@ -2020,12 +2078,9 @@ class WaveSaverUI(tk.Tk):
             step("套用上次的觸發", lambda: (True, "；".join(ST.write_trigger(dev.w, dev.q, cfg["role"], cfg["trig"], cfg["timebase"]))
                                                  if not dev.sim else "模擬"))
         elif first:
-            def scale():
-                chans = [{"ch": i + 1, "vmax": VNOM[nm]} for i, nm in enumerate(NAMES[m]) if VNOM.get(nm) and nm not in UNIT_A]
-                from u2core.scopescale import auto_scale_channels
-                auto_scale_channels(dev.w, dev.q, chans, verify=False)
-                return True, f"{len(chans)}/{NCH[m]} CH" + ("（電流不動）" if any(n in UNIT_A for n in NAMES[m]) else "")
-            step("Auto scale", scale)
+            # 12-04 使用者：「請照目前儀器 H/V 設定值去設到 UI 內」→ 開程式連上不再 Auto scale（會蓋掉儀器上調好的 V/div），
+            # 改成讀回兩台目前的 V/div／Offset（記住，強制擷取後還原用）＋主機 T/div／Delay → UI
+            step("讀回 H/V 設定 → UI", lambda: self._read_hv(m, dev))
 
     def _on_link(self, m, state, detail):
         role = "ARB 電源" if m == "N6705" else "MASTER 主" if m == self.master_model.get() else "SLAVE 輔"
@@ -2134,7 +2189,8 @@ class WaveSaverUI(tk.Tk):
                     chans={m: [(i + 1, NAMES[m][i]) for i in range(NCH[m])] for m in NCH},
                     fmt={"png": True, "trc": self.v["fmt_trc"].get(), "csv": self.v["fmt_csv"].get(), "npz": self.v["fmt_npz"].get()},
                     legend=self._legend(), trig=trig, trig_text=self._trig_text(), nvme=self._nvme_cfg(),
-                    force_on_miss=force, autoscale_on_miss=force, autoscale=self._autoscale_plan(), ref=self.v["ref"].get() or "VIN",
+                    force_on_miss=force, autoscale_on_miss=force, autoscale=self._autoscale_plan(),
+                    vhold={k: [dict(r) for r in v] for k, v in getattr(self, "scope_vhold", {}).items()}, ref=self.v["ref"].get() or "VIN",
                     timebase_text=f"{self.v['tdiv'].get()} s/div、Delay {self.v['delay'].get()} s", html=True,
                     units={m: {i + 1: "A" for i in range(NCH[m]) if NAMES[m][i] in UNIT_A} for m in NCH})
 

@@ -426,6 +426,22 @@ class Capture:
     def _autoscale(self, seq):
         """強制擷取後兩台 Auto scale（u2core.scopescale.auto_scale_channels；示範模式只記錄）"""
         plan = self.cfg.get("autoscale") or {}
+        hold = self.cfg.get("vhold") or {}
+        if hold:                         # 12-04「照目前儀器 H/V 設定值」：有讀回的 V/div → 還原成那組，不 Auto scale
+            from . import settings as ST
+            for ln in self.links.values():
+                rows = hold.get(ln.model) or []
+                if not rows:
+                    continue
+                units = (self.cfg.get("units") or {}).get(ln.model) or {}
+                try:
+                    bad = ln.call(lambda d, rows=rows, units=units, model=ln.model: ST.write_vdiv(d.w, d.q, model, rows, units))
+                    self.log(f"強制擷取後還原 {ln.model} V/div（讀回的儀器設定）" + (f"：{'；'.join(bad)}" if bad else "：OK"))
+                except Disconnected:
+                    raise
+                except Exception as e:  # noqa: BLE001
+                    self.log(f"⚠ 還原 V/div 失敗（{ln.model}）：{type(e).__name__}: {e}")
+            return
         if not plan:
             return
         for ln in self.links.values():
@@ -776,6 +792,16 @@ class Capture:
             files.append(os.path.join(folder, f"{pre}波形.png"))
         except Exception as e:  # noqa: BLE001
             self.log(f"⚠ 第 {seq} 次波形圖失敗：{type(e).__name__}: {e}")
+        means = {}
+        try:                                       # 12-04：主＋輔疊同一張（報告 Power On 圖）＋各通道最後 25 % 平均（Test Result 表）
+            de0 = ((arb_info or {}).get("channels") or [{}])[0]
+            ttl = f"#{seq}　" + (de0.get("case_label") or "") + f"　{t_trig:%H:%M:%S}"
+            FG.combined_png(waves, c["chans"], c.get("units") or {}, ss.model, ms.model,
+                            os.path.join(folder, f"{pre}波形_合併.png"), title=ttl)
+            files.append(os.path.join(folder, f"{pre}波形_合併.png"))
+            means = FG.tail_means(waves, c["chans"])
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ 第 {seq} 次合併波形圖失敗：{type(e).__name__}: {e}")
         if arb_info and getattr(self, "_arb_cfgs", None):
             try:
                 x, acfg = self._arb_cfgs[0]
@@ -819,7 +845,7 @@ class Capture:
         nvme_res = self._nvme_collect(seq, prog)
         info = {"seq": seq, "time": t_trig.isoformat(timespec="milliseconds"), "slave_triggered": s_ok,
                 "idn": idn, "trig": c.get("trig_text", ""), "gap_before": self._gap_note,
-                "channels": {m: c["chans"][m] for m in c["chans"]}, "direction": dtx}
+                "channels": {m: c["chans"][m] for m in c["chans"]}, "direction": dtx, "means": means}
         if arb_info:
             info["arb"] = arb_info
         if nvme_res is not None:

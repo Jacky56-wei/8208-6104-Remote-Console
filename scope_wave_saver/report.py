@@ -196,6 +196,73 @@ def _cases(run_dir, caps, s_rows, col, t_rows):
 RAMP_RE = re.compile(r"t1\s*([\d.]+)\s*ms\s*Ramp\s*(up|down)", re.I)
 
 
+MARGIN_RE = re.compile(r"([\d.]+)\s*%\s*=\s*([\d.]+)\s*V")
+PF_STYLE = {True: "background:#DAFBE1;color:#1A7F37", False: "background:#FFEBE9;color:#CF222E"}   # UI 狀態色（PASS／FAIL）
+PLP_PG_V = 1.0       # PLP（BUSPG）判定：BUSPG 平均 > 1.0 V = 拉高 = PLP OK（12-04 使用者：「BUSPG OK」；沒量 VSTR）
+
+
+def _result_html(groups, e, img_src, tname, vin, ch_tbl, unit_head="Test case"):
+    """12-04 使用者人工報告（Test ID 10）→「照這樣方式做」→「這些輸出 IO 都會看同樣的」（Test ID 3／5／10／11／12）：
+    ① Test Result：一欄一個 test case，列 = VIN 設定（有的話）、各訊號平均、每一次認碟（#1、#2…）、PLP（BUSPG）
+    ② Waveform：一格一個 case（主＋輔疊同一張），一列三格
+    groups = [(欄名, 圖標題, VIN 設定 or None, [items])]；欄位多時每 8 欄一張表。"""
+    from .rails import SIGNAL_ORDER, UNIT_A
+    names = [n for n in SIGNAL_ORDER if any(n in it["means"] for g in groups for it in g[3])]
+    ntry = max(len(g[3]) for g in groups)
+
+    def avg(its, n):
+        vals = [it["means"][n] for it in its if n in it["means"]]
+        return sum(vals) / len(vals) if vals else None
+
+    def pf(ok):
+        return f"<td style='{PF_STYLE[ok]}'><b>{'Pass' if ok else 'Fail'}</b></td>"
+    tables = []
+    for c0 in range(0, len(groups), 8):
+        gs = groups[c0:c0 + 8]
+        th = "".join(f"<th>{e(g[0])}</th>" for g in gs)
+        rows = []
+        if any(g[2] is not None for g in gs):
+            rows.append("<tr><td>VIN 設定 (V)</td>" + "".join(f"<td><b>{'—' if g[2] is None else f'{g[2]:g}'}</b></td>"
+                                                           for g in gs) + "</tr>")
+        for n in names:
+            u = "A" if n in UNIT_A else "V"
+            cells = ""
+            for g in gs:
+                a = avg(g[3], n)
+                cells += f"<td>{'—' if a is None else (f'{a:.3f}' if u == 'A' else f'{a:.2f}')}</td>"
+            rows.append(f"<tr><td>{e(n)} ({u})</td>{cells}</tr>")
+        for i in range(ntry):
+            cells = ""
+            for g in gs:
+                its = g[3]
+                cells += "<td>—</td>" if i >= len(its) or not its[i]["nv"] else pf(its[i]["nv"] == "OK")
+            rows.append(f"<tr><td>NVMe 認碟 #{i + 1}</td>{cells}</tr>")
+        cells = ""
+        for g in gs:
+            a = avg(g[3], "BUSPG")
+            cells += "<td>—</td>" if a is None else pf(a > PLP_PG_V)
+        rows.append(f"<tr><td>PLP（BUSPG &gt; {PLP_PG_V:g} V）</td>{cells}</tr>")
+        tables.append(f"<div class='tw'><table><thead><tr><th>{e(unit_head)}</th>{th}</tr></thead>"
+                      f"<tbody>{''.join(rows)}</tbody></table></div>")
+    result = ("<h2>Test Result" + (f" · {e(tname)}" if tname else "") + (f"（VIN 標稱 {e(vin)} V）" if vin else "") + "</h2>"
+              + "".join(tables) +
+              "<p class='note'>電壓 = 每次擷取畫面最後 25 % 的平均（穩定值），多次取平均；PLP 用 BUSPG 是否拉高判定（沒量 VSTR）。</p>")
+    figs = []
+    for g in groups:
+        its = g[3]
+        it = next((x for x in its if x["img"]), its[0])
+        cap_ = f"#{it['seq']}　{e(it['how'] or '')}" + (f"　認碟 {e(it['nv'])}" if it["nv"] else "")
+        body = (f"<figure class='tblimg'><img style='width:100%' src='{img_src(it['img'])}' alt='{e(g[1])}'>"
+                f"<figcaption>{cap_}</figcaption></figure>") if it["img"] else f"<div>{cap_}（沒有波形）</div>"
+        figs.append(f"<td><b>{e(g[1])}</b>{body}</td>")
+    grid = "".join("<tr>" + "".join(figs[i:i + 3]) + "<td></td>" * (3 - len(figs[i:i + 3])) + "</tr>"
+                   for i in range(0, len(figs), 3))
+    wave = ("<h2>Test Result Waveform（主＋輔同一張）</h2>"
+            "<div class='tw'><table><colgroup><col style='width:33.3%'><col style='width:33.3%'><col style='width:33.3%'>"
+            f"</colgroup><tbody>{grid}</tbody></table></div>")
+    return result + ch_tbl + wave
+
+
 def _power_seq(run_dir, caps, s_rows, col, info, img_src):
     """2026-12-04 使用者貼人工報告（Power Sequence：左邊 CH／rail 名＋t1 清單，右邊每個 t1 一張 Power On、一張 Power Off）
     →「改為上下圖合在一起」→「這個 UI 內 Test ID report 都改這樣子，因為訊號都量一樣，但 test case 要變動」：
@@ -212,7 +279,12 @@ def _power_seq(run_dir, caps, s_rows, col, info, img_src):
             continue
         ch = ((js.get("arb") or {}).get("channels") or [{}])[0]
         folder = next((d for d in glob.glob(os.path.join(run_dir, f"{int(seq):04d}_*")) if os.path.isdir(d)), None)
-        img = os.path.join(folder, f"{int(seq):04d}_畫面_上下.png") if folder else ""
+        img = ""                                   # 12-04「波形就要以 master＋slave 一起」→ 合併圖優先，沒有才用兩台實圖
+        for fn in ("波形_合併.png", "畫面_上下.png"):
+            cand = os.path.join(folder, f"{int(seq):04d}_{fn}") if folder else ""
+            if cand and os.path.isfile(cand):
+                img = cand
+                break
         row = next((r for r in s_rows if col(r, "序號") == str(seq)), [])
         nv = js.get("nvme") or {}
         tname = tname or ch.get("template_name", "")
@@ -221,6 +293,7 @@ def _power_seq(run_dir, caps, s_rows, col, info, img_src):
             vin = mv.group(1) if mv else ""
         label = _uniq_join((f"Case {ch['case']}" if ch.get("case") else "", ch.get("case_label", ""), ch.get("sweep", "")))
         items.append({"seq": seq, "case": ch.get("case"), "label": str(ch.get("case_label", "")), "full": label or f"#{seq}",
+                      "means": js.get("means") or {},
                       "img": img if img and os.path.isfile(img) else None, "how": col(row, "觸發方式"),
                       "nv": nv.get("result", "")})
     if not items or not any(it["img"] for it in items):
@@ -258,23 +331,24 @@ def _power_seq(run_dir, caps, s_rows, col, info, img_src):
         if m:
             ramp.setdefault(float(m.group(1)), {"up": [], "down": []})[m.group(2).lower()].append(it)
     head = "Power Sequence" + (f" · {e(tname)}" if tname else "") + (f"（VIN {e(vin)} V）" if vin else "")
-    if ramp and sum(len(v["up"]) + len(v["down"]) for v in ramp.values()) == len(items):
-        body = "".join(f"<tr><td>{t:g} ms</td>{cell(v['up'], 'Power On')}{cell(v['down'], 'Power Off')}{nvcell(v['up'])}</tr>"
-                       for t, v in sorted(ramp.items()))
-        tbl = ("<div class='tw'><table><colgroup><col style='width:7%'><col style='width:42%'><col style='width:42%'>"
-               "<col style='width:9%'></colgroup><thead><tr><th>t1</th><th>Power On（Ramp up）· 輔上／主下</th>"
-               "<th>Power Off（Ramp down）· 輔上／主下</th><th>認碟（Ramp up 後）</th></tr></thead>"
-               f"<tbody>{body}</tbody></table></div>")
-    else:                                            # 其他 Test ID：每個 case 一列（重複跑的同一 case 疊在同一格）
-        groups = {}
-        for it in items:
-            groups.setdefault((it["case"], it["label"]), []).append(it)
-        body = "".join(f"<tr><td>{e(its[0]['full'])}</td>{cell(its, its[0]['full'])}{nvcell(its)}</tr>"
-                       for its in groups.values())
-        tbl = ("<div class='tw'><table><colgroup><col style='width:14%'><col style='width:76%'><col style='width:10%'>"
-               "</colgroup><thead><tr><th>Test case</th><th>實圖 · 輔上／主下</th><th>認碟</th></tr></thead>"
-               f"<tbody>{body}</tbody></table></div>")
-    return f"<h2>{head}</h2>{ch_tbl}{tbl}"
+    margin = {}
+    for it in items:
+        mm = MARGIN_RE.search(it["label"])
+        if mm:
+            margin.setdefault((float(mm.group(1)), float(mm.group(2))), []).append(it)
+    if margin and sum(len(v) for v in margin.values()) == len(items):          # Test ID 10：一欄一個 %
+        groups = [(f"{p_:g} %", f"VIN = {v_:g} V（{p_:g} %）", v_, margin[(p_, v_)]) for p_, v_ in sorted(margin)]
+        return _result_html(groups, e, img_src, tname, vin, ch_tbl, unit_head="Input Voltage Percentage")
+    order = {}                                                                   # 其他 Test ID：一欄一個 case
+    for it in items:
+        order.setdefault((it["case"], it["label"]), []).append(it)
+    vset = float(vin) if vin else None
+    groups = []
+    for (_c, _l), its in order.items():
+        lab = its[0]["full"]
+        rm = RAMP_RE.search(its[0]["label"])
+        groups.append((lab, lab, vset if rm else None, its))
+    return _result_html(groups, e, img_src, tname, vin, ch_tbl)
 
 
 def build(run_dir, out=None, log=None):

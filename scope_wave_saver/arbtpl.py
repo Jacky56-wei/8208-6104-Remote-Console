@@ -30,6 +30,7 @@ TEMPLATES = [("NONE", "不使用"), ("RAMP", "Ramp（上升 / 下降）"), ("BRO
 TPL_NAME = dict(TEMPLATES)
 
 # (key, 顯示, 預設, 單位, 可掃描)
+VIN_DEF = "3.3"      # 12-04 使用者：「VIN 標稱 3.3 用來 default」（PJ2 M.2）；U.2 要自己改 12
 FIELDS = {
     "RAMP": [("v0", "起始", "0", "V", False), ("v1", "結束", "12", "V", False), ("t0", "延遲", "2ms", "s", False),
              ("tr", "上升時間", "1ms", "s", False), ("th", "停留", "20ms", "s", False), ("tf", "下降時間", "1ms", "s", False),
@@ -44,27 +45,29 @@ FIELDS = {
     # ---- Test ID（2026-11-29 使用者：「這個 UI tool 定義給 3/5/10/11/12 用即可」）
     # 波形直接用 Autotest_tool u2core.vinsv／resetprofile 的函式產生（與 All in Test tool 同一套定義）；
     # 每個 case 一次 ARB ＝ 一次擷取，「⇄」欄位用 / 分隔、逐 case 跑。
-    "SV3": [("vin", "VIN 標稱", "12", "V", False),
+    "SV3": [("vin", "VIN 標稱", VIN_DEF, "V", False),
             ("t1", "t1 Ramp 時間（ms）", "1.65/3.3/7.7/16.5/33/49.5/66/99/165/330/1650/3300/5000", "", True),
             ("dir", "方向", "上+下", "", False)],
-    # 預設 = u2core.resetprofile.PARAMS["U2"]（Falling 12 → 4 V、Rising 0 → 9 V、粗步階 0.5 V）；選 M.2 時 GUI 換成 PARAMS["M2"]
-    "SV5": [("vin", "VIN 標稱", "12", "V", False), ("v1", "Falling 結束", "4", "V", False),
-            ("rv1", "Rising 結束", "9", "V", False), ("step", "步階", "0.5", "V", False), ("dwell", "每階停留", "20ms", "s", False)],
-    "SV10": [("vin", "VIN 標稱", "12", "V", False),
-             ("pct", "VIN margin %", "80/85/90/95/100/105/110/115/120", "", True),
+    # 12-04 起預設 = u2core.resetprofile.PARAMS["M2"]（Falling 3.3 → 2.3 V、Rising 0 → 3.3 V、粗步階 0.1 V）；U.2 改 12／4／9／0.5
+    "SV5": [("vin", "VIN 標稱", VIN_DEF, "V", False), ("v1", "Falling 結束", "2.3", "V", False),
+            ("rv1", "Rising 結束", "3.3", "V", False), ("step", "步階", "0.1", "V", False), ("dwell", "每階停留", "20ms", "s", False)],
+    # 12-04 使用者人工報告：90／92.5／95／100／105／107.5／110 %，每個準位都是 0 V → 該電壓「冷開機」（Power On）
+    "SV10": [("vin", "VIN 標稱", VIN_DEF, "V", False),
+             ("pct", "VIN margin %", "90/92.5/95/100/105/107.5/110", "", True),
              ("dwell", "每個準位停留", "3s", "s", False)],
-    "SV11": [("vin", "VIN 標稱", "12", "V", False), ("t", "t ON 時間（ms）", "10/20/30/40/150/250", "", True),
+    "SV11": [("vin", "VIN 標稱", VIN_DEF, "V", False), ("t", "t ON 時間（ms）", "10/20/30/40/150/250", "", True),
              ("off", "OFF 時間", "2s", "s", False)],
-    "SV12": [("vin", "VIN 標稱", "12", "V", False), ("pat", "Pattern", "1/2/3/4", "", True),
+    "SV12": [("vin", "VIN 標稱", VIN_DEF, "V", False), ("pat", "Pattern", "1/2/3/4", "", True),
              ("cyc", "Cycle 次數", "10", "n", False)],
 }
 TESTIDS = ("SV3", "SV5", "SV10", "SV11", "SV12")
+SV10_OFF_S = 0.1     # Test ID 10 每個 case 開頭的 0 V（之後直接上到 margin 電壓）
 # 2026-12-02 使用者：「做一個 6705 ARB 設定頁面 不局限 test id」→ CUSTOM：參數 p = {"cfg": ArbConfig.to_dict()}，
 #   由 GUI 的 N6705 ARB 設定頁（u2core.arbmodule.ArbPanel：Step／Ramp／Staircase／Pulse／Trapezoid／Sine／Exp／
 #   User Defined／Constant Dwell／Sequence，與 N6705 前面板 Arb Selection 相同）編輯；一次 ARB = 一次擷取。
 FIELDS["CUSTOM"] = []
 # 主觸發斜率（12-04 起主 C8 VIN）：Ramp／Reset 階梯上下都有 → Either；其他 → Falling
-TID_SLOPE = {"SV3": "EITHER", "SV5": "EITHER", "SV10": "NEG", "SV11": "NEG", "SV12": "NEG"}
+TID_SLOPE = {"SV3": "EITHER", "SV5": "EITHER", "SV10": "POS", "SV11": "NEG", "SV12": "NEG"}   # 12-04：Test ID 10 改 Power On → RSTn ↑
 ID11_NA_NOTE = "N/A：case 7–10（127 s 級）要從 DUT UART 下「CAP test」，本工具沒有 DUT UART → 請用 All in Test tool 跑"
 
 
@@ -149,8 +152,10 @@ def tid_cases(tpl, p):
         dwell = num(p.get("dwell", "3s"), "s")
         for k, lv in enumerate(SV.margin_levels(",".join(values(p.get("pct", ""))), vin), 1):
             v = float(lv["vin"])
-            out.append({"case": k, "label": f"{lv['pct']:g} % = {v:g} V", "point": f"VIN {lv['label']}",
-                        "make": lambda ch, v=v, pct=lv["pct"]: SV._udef("SV10", [[v, dwell, 0, f"VIN {pct:g} %"]], ch, v, True)})
+            # 12-04：0 V（100 ms）→ 該電壓停 dwell（Power On 冷開機）；前一個 case 停在高電壓 → 擷取前自動先放電 1 s
+            out.append({"case": k, "label": f"{lv['pct']:g} % = {v:g} V", "point": f"VIN {lv['label']}（0 V → Power On）",
+                        "make": lambda ch, v=v, pct=lv["pct"]: SV._udef("SV10", [[0.0, SV10_OFF_S, 0, "OFF"],
+                                                                                [v, dwell, 0, f"VIN {pct:g} %"]], ch, v, True)})
         return out
     if tpl == "SV11":
         off = num(p.get("off", "2s"), "s")

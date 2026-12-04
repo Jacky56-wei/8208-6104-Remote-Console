@@ -9,6 +9,16 @@
 
 ## 更新紀錄
 
+## 0.031 Test ID 報告照人工格式、VIN 預設 3.3、讀回儀器 H/V、主輔各自時基（2026-12-04 使用者：「這是人工整理report，讓你照這樣方式做」「master:2.0ms;slave:10ms」）
+
+- Test ID 10 改成冷開機：每個 case 先 OFF 0.1 s 再上到 VIN×pct；預設 pct 90/92.5/95/100/105/107.5/110（`arbtpl.py`）。
+- 波形主＋輔畫在同一張（`figs.combined_png` → `波形_合併.png`），每個訊號取末 25 % 平均（`figs.tail_means`）。
+- 報告（Test ID 3/5/10/11/12 共用，`report._result_html`）：Test Result 表一欄一個 case，列出 VIN 設定、各訊號平均、NVMe 認碟 #i、PLP（BUSPG > 1 V）；下面波形 3 張一排。
+- VIN 標稱預設 3.3 V；ARB 參數自動儲存，重開不會變回 12。
+- 連線時改成「讀回 H/V → UI」，不再 Auto scale；強制擷取後還原成讀回的 V/div（`capture._autoscale` 看 `vhold`）。③ 多「⇩ 讀回兩台」。
+- 主、輔各自的 T/div／Delay（主 2 ms、輔 10 ms；輔 Delay 預設 -30 ms，觸發點靠右，輔的視窗多看觸發前，VIN 上升在主的電源前面）；讀回、套用、畫面圖說都分開。
+- 測試：`tests/test_tid10_report.py`（冷開機 case、預設與儲存、還原 V/div、主輔時基讀回／套用與畫面顯示）、`test_report_power_seq.py`、`test_testid_arb.py`；全部 139 passed、GUI 煙霧 8 OK。**未實機。**
+
 ## 0.030 認碟救回：主機斷電期間 DUT VIN 也上下電（2026-12-04 本機 Test ID 10）
 
 - 實機 Test ID 10（VIN 3.3 V，80～120 %）：80 %（2.64 V）就掉碟；之後 85 %、90 %、95 % 即使 PS_ON 重開測試主機也都認不到。原因：VIN 一直沒回到 0 V，SSD 沒有 POR（主機重開不會重開 SSD）。

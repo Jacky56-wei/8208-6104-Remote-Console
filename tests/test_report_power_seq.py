@@ -49,15 +49,16 @@ class PowerSeqReportTest(unittest.TestCase):
             ln.close()
         self.assertEqual(cap.done, 4, "\n".join(logs[-8:]))
         html = open(os.path.join(cap.run_dir, "報告.html"), encoding="utf-8").read()
-        self.assertIn("<h2>Power Sequence · Test ID 3 · Voltage ramp（VIN 3.3 V）</h2>", html)
-        i = html.index("<h2>Power Sequence")
-        seg = html[i:i + 4000000]
-        self.assertIn("Power On（Ramp up）", seg)
-        self.assertIn("<td>1.65 ms</td>", seg)
-        self.assertIn("<td>3.3 ms</td>", seg)
-        row = seg[seg.index("<td>1.65 ms</td>"):seg.index("<td>3.3 ms</td>")]
-        self.assertEqual(len(re.findall(r"<img style='width:100%' src='data:image/png;base64,", row)), 2)   # Power On＋Power Off
-        self.assertIn("C8　<b>RSTn</b>", seg)
+        # 12-04「這些輸出 IO 都會看同樣的」：每個 Test ID 同一套 —— Test Result 表（一欄一個 case）＋ 波形一列三張
+        self.assertIn("<h2>Test Result · Test ID 3 · Voltage ramp（VIN 標稱 3.3 V）</h2>", html)
+        self.assertIn("<th>Case 1 t1 1.65 ms Ramp up</th>", html)
+        self.assertIn("<th>Case 4 t1 3.3 ms Ramp down</th>", html)
+        self.assertIn("<td>VIN (V)</td>", html)
+        self.assertIn("PLP（BUSPG &gt; 1 V）", html)
+        i = html.index("<h2>Test Result Waveform")
+        seg = html[i:]
+        self.assertEqual(len(re.findall(r"<img style='width:100%' src='data:image/png;base64,", seg[:seg.index("</table>")])), 4)
+        self.assertIn("C8　<b>RSTn</b>", html)
 
     def test_no_image_no_section(self):
         from scope_wave_saver import report as RP
@@ -76,11 +77,10 @@ class PowerSeqReportTest(unittest.TestCase):
             caps.append({"seq": seq, "nvme": {"result": "OK"},
                          "arb": {"channels": [{"case": no, "case_label": lab, "template_name": "Test ID 11 · Instant ON/OFF"}]}})
         h = RP._power_seq(d, caps, [], lambda r, n: "", {}, lambda p: "IMG")
-        self.assertIn("<h2>Power Sequence · Test ID 11 · Instant ON/OFF</h2>", h)
-        self.assertIn("<th>Test case</th>", h)
-        self.assertEqual(h.count("<tr><td>Case 1 t 10 ms</td>"), 1)              # 重複跑的同一 case 疊在同一列
-        self.assertEqual(h.count("<tr><td>Case 2 t 20 ms</td>"), 1)
-        self.assertEqual(h.count("src='IMG'"), 3)
+        self.assertIn("<h2>Test Result · Test ID 11 · Instant ON/OFF</h2>", h)
+        self.assertIn("<th>Test case</th><th>Case 1 t 10 ms</th><th>Case 2 t 20 ms</th>", h)   # 一欄一個 case
+        self.assertIn("NVMe 認碟 #2", h)                                         # 重複跑 → 第 2 列
+        self.assertEqual(h.count("src='IMG'"), 2)                                # 波形一個 case 一格
 
 
 if __name__ == "__main__":
