@@ -9,6 +9,25 @@
 
 ## 更新紀錄
 
+## 0.034 每個 test case 的進度；link 降速不再一直 rescan／重開主機（2026-12-04 使用者：「每個在跑test case 沒有進度嗎?」）
+
+- ① case 表多一欄「進度」：跑中顯示「▶ 認碟中／ARB 跑中／等觸發／存檔中 + 已花時間」（底色標出目前那列），跑完「✓ PASS Gen5 x4 1:23」或「✗ 降速／未觸發／中止」。
+- 上方進度列：「n / N · 跑第 k / N 個（Case 3 95 %）已 m:ss · 目前步驟：說明 · 總計 m:ss」，每秒更新（等認碟、重開主機時也會動）。
+- 實機 15:21 看到碟是 Gen4 x4、預期設 Gen5 x4 → 判「降速」，認碟關卡把它當「沒認到」一直 rescan、PS_ON 重開主機。改成：碟有認到（降速／降寬／SMART 警告）就不再 rescan、不重開，照樣判 FAIL、繼續下一個 case；只有真的沒認到（掉盤／連線失敗）才 rescan／重開。
+- 檔案：`gui.py`（進度欄、`_prog_text`、`_prog_tick`、`_case_mark`）、`capture.py`（`_case_of`、`_nvme_gate` 的 `seen`）。
+- 測試：`tests/test_tid10_report.py::CaseProgressTest`、`tests/test_nvme_gate.py::DowngradeNoLoopTest`；全部 143 passed、GUI 煙霧 OK、進度欄 1456×819 下寬 150 px 有顯示。未實機。
+
+## 0.033 預期 link 預設 Gen5 x4（2026-12-04 使用者：「正常要gen5 4lane」）
+
+- ④「預期 link」預設 Gen5 x4：認到但低於 Gen5 或少於 x4 → 判降速／降寬 FAIL（認碟關卡也會繼續 rescan、逾時照設定處理）；改空白才回到「以第一次 OK 為基準」。
+- 報告 Test Result 表的「NVMe 認碟 #i」格子下面加上實際 link（例 Gen5 x4）。
+- 檔案：`gui.py`、`report.py`；測試 `tests/test_tid10_report.py::ExpectGen5Test`。全部 141 passed。未實機。
+
+## 0.032 輔 Delay 預設改 +30 ms（2026-12-04 使用者：「slave 要在 master 前」）
+
+- LeCroy `TRIG_DELAY` 正值＝畫面中心在觸發前（實機讀回輔 0.0026 → 畫面中心 -2.6 ms），0.031 的預設 -30 ms 方向反了；改成 +0.03（輔 10 ms/div 看 -80～+20 ms）。
+- 檔案：`scope_wave_saver/gui.py`。全部測試照過。
+
 ## 0.031 Test ID 報告照人工格式、VIN 預設 3.3、讀回儀器 H/V、主輔各自時基（2026-12-04 使用者：「這是人工整理report，讓你照這樣方式做」「master:2.0ms;slave:10ms」）
 
 - Test ID 10 改成冷開機：每個 case 先 OFF 0.1 s 再上到 VIN×pct；預設 pct 90/92.5/95/100/105/107.5/110（`arbtpl.py`）。
@@ -16,7 +35,7 @@
 - 報告（Test ID 3/5/10/11/12 共用，`report._result_html`）：Test Result 表一欄一個 case，列出 VIN 設定、各訊號平均、NVMe 認碟 #i、PLP（BUSPG > 1 V）；下面波形 3 張一排。
 - VIN 標稱預設 3.3 V；ARB 參數自動儲存，重開不會變回 12。
 - 連線時改成「讀回 H/V → UI」，不再 Auto scale；強制擷取後還原成讀回的 V/div（`capture._autoscale` 看 `vhold`）。③ 多「⇩ 讀回兩台」。
-- 主、輔各自的 T/div／Delay（主 2 ms、輔 10 ms；輔 Delay 預設 -30 ms，觸發點靠右，輔的視窗多看觸發前，VIN 上升在主的電源前面）；讀回、套用、畫面圖說都分開。
+- 主、輔各自的 T/div／Delay（主 2 ms、輔 10 ms；輔 Delay 預設 -30 ms（方向錯，0.032 改 +30 ms），觸發點靠右，輔的視窗多看觸發前，VIN 上升在主的電源前面）；讀回、套用、畫面圖說都分開。
 - 測試：`tests/test_tid10_report.py`（冷開機 case、預設與儲存、還原 V/div、主輔時基讀回／套用與畫面顯示）、`test_report_power_seq.py`、`test_testid_arb.py`；全部 139 passed、GUI 煙霧 8 OK。**未實機。**
 
 ## 0.030 認碟救回：主機斷電期間 DUT VIN 也上下電（2026-12-04 本機 Test ID 10）

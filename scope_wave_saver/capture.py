@@ -309,6 +309,22 @@ class Capture:
             idx = (seq - 1) % ns
         return idx, T.build(x["tpl"], x["p"], ch=x["ch"], idx=idx, name=x.get("label", ""))
 
+    def _case_of(self, seq):
+        """第 seq 次跑的是哪個 case → {"case_idx", "case_txt"}（沒有 ARB／全部一起掃 → 空）"""
+        if not self._arb_on():
+            return {}
+        try:
+            from . import arbtpl as T
+            x = self.cfg["arb"]["chans"][0]
+            idx, _cfg = self._arb_build(seq, x)
+            if idx is None:
+                return {}
+            de = T.describe(x["tpl"], x["p"], idx)
+            txt = " ".join(str(v) for v in (f"Case {de['case']}" if de.get("case") else "", de.get("case_label", "")) if v)
+            return {"case_idx": idx, "case_txt": txt or de.get("sweep", "")}
+        except Exception:  # noqa: BLE001
+            return {}
+
     def _arb_prepare(self, seq):
         """arm 示波器之前：這次 ARB 從 0 V 開始、輸出可能還在高電壓 → 先下電（12-04 實機：下電放在 arm 之後，
         示波器被放電的下降沿觸發／佔掉，抓到的是放電不是 ramp）"""
@@ -528,7 +544,11 @@ class Capture:
         超過「最多等」秒數還認不到 → 停止擷取（波形與檔案保留，N6705 輸出維持不關），結果記最後一次；
         nvme["gate_fail"] = "next"（12-04）→ 記 FAIL、繼續下一個 case（開始前沒認到一樣不開始）。"""
         cfg = self.cfg.get("nvme") or {}
-        if res is None or not cfg.get("gate") or res.get("result") == NV.OK or self.stop_evt.is_set():
+        # 12-04 實機：預期 Gen5 x4、實際 Gen4 x4 → 「降速」；碟有認到，rescan／重開主機也不會變快，
+        # 不再 rescan、不重開主機：照樣判 FAIL（降速／降寬），繼續跑
+        seen = lambda r: (r or {}).get("result") == NV.OK or (  # noqa: E731
+            (r or {}).get("found") and (r or {}).get("result") in (NV.DOWN_SPEED, NV.DOWN_WIDTH, NV.DOWN_BOTH, NV.SMART_WARN))
+        if res is None or not cfg.get("gate") or seen(res) or self.stop_evt.is_set():
             return res
         try:
             limit = max(float(cfg.get("gate_s") or 120.0), 1.0)
@@ -545,20 +565,20 @@ class Capture:
             if r2 is None:
                 break
             res = r2
-            if res.get("result") == NV.OK:
+            if seen(res):
                 break
         waited = time.monotonic() - t0
         nxt = str(cfg.get("gate_fail") or "stop") == "next"
         rb = None
-        if res.get("result") != NV.OK and not self.stop_evt.is_set() and callable(cfg.get("reboot")) and (pre or nxt):
+        if not seen(res) and not self.stop_evt.is_set() and callable(cfg.get("reboot")) and (pre or nxt):
             rb = self._reboot_rescan(seq, prog)
-            if pre and rb.get("ok") and (rb.get("res") or {}).get("result") == NV.OK:
+            if pre and rb.get("ok") and seen(rb.get("res")):
                 res = rb["res"]
                 res["detail"] = ((res.get("detail") or "") + "（rescan 認不到 → PS_ON 重開測試主機後認到）").strip()
         if rb is not None and not pre:
             after = (rb.get("res") or {}).get("result") if rb.get("ok") else None
             res["reboot"] = {"ok": bool(rb.get("ok")), "msg": rb.get("msg", ""), "after": after}
-        if res.get("result") == NV.OK:
+        if seen(res):
             res["detail"] = ((res.get("detail") or "") + f"（第一次 {first}，再 rescan {k} 次、等 {waited:.0f} s 才認到）").strip()
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1)}
             self.log(f"✓ 第 {seq} 次：再 rescan {k} 次（{waited:.0f} s）認到 NVMe → 繼續下一個 case")
@@ -658,6 +678,9 @@ class Capture:
                     json.dump(res, f, ensure_ascii=False, indent=1, default=str)
             except OSError:
                 pass
+            if res.get("result") != NV.OK and res.get("found"):
+                self.log(f"⚠ 開始前認碟：找到 {res.get('found', 0)} 顆，但 {res.get('result')}（link {res.get('link') or '—'}"
+                         f"、預期 {(self.cfg.get('nvme') or {}).get('expect') or '基準'}）→ 照樣開始，每個 case 會判 FAIL")
             if res.get("result") == NV.OK:
                 self.log(f"✓ 開始前認碟 OK：找到 {res.get('found', 0)} 顆　link {res.get('link') or '—'} → 開始跑 case")
             self.emit("nvme_pre", {"nvme": res})
@@ -691,7 +714,10 @@ class Capture:
     def once(self, seq, n_tot=0):
         c = self.cfg
         ms, ss = self.links["master"], self.links["slave"]
-        prog = lambda st, **kw: self.emit("progress", dict({"n": self.done, "N": n_tot, "seq": seq, "state": st}, **kw))  # noqa: E731
+        # 12-04 使用者：「每個在跑 test case 沒有進度嗎?」→ 進度帶上這次是哪個 case（UI 標在 case 表、顯示已花時間）
+        self._cur_case = self._case_of(seq)
+        prog = lambda st, **kw: self.emit("progress", dict({"n": self.done, "N": n_tot, "seq": seq, "state": st},  # noqa: E731
+                                                           **dict(self._cur_case, **kw)))
         if self._arb_on():
             self._arb_prepare(seq)                                 # 先下電（要的話），再 arm
         self._apply_trig(ms)
