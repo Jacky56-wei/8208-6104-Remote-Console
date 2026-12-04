@@ -71,6 +71,16 @@ class GuiTrigLevelTest(unittest.TestCase):
         a._sync_trig_level()
         self.assertAlmostEqual(float(a.v["trig_level"].get()), 1.2, places=3)   # 合理的手動值不動
 
+    def test_autoscale_vin_follows_arb(self):
+        """強制擷取後 Auto scale：VIN 3.3 V → 範圍 3.3 V（不是 12 V 標稱）"""
+        a = self.app
+        a._pick_tpl("SV3")
+        self._set_vin("3.3")
+        plan = a._autoscale_plan()
+        ch = R.find("VIN")[1]
+        row = next(x for x in plan["8208HD"] if x["ch"] == ch)
+        self.assertAlmostEqual(row["vmax"], 3.3, places=3)
+
     def _set_vin(self, v):
         self.app.v["arb_SV3_vin"].set(v)
 

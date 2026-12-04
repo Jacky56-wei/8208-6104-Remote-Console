@@ -44,11 +44,22 @@ def default_rails():
 def _smooth(y, n=5):
     if len(y) < n * 2:
         return y
-    k = np.ones(n) / n
     # 12-02：頭尾用端點值補齊再平滑（原本 mode="same" 補 0 → 一開始就在高電位的 rail 頭幾點被拉低，
     #   誤判成在第一個取樣點「穿越」高門檻 → Δt ≈ 0、Rise 空白）
     yp = np.pad(np.asarray(y, float), (n // 2, n - 1 - n // 2), mode="edge")
-    return np.convolve(yp, k, mode="valid")
+    return movavg_valid(yp, n)
+
+
+def movavg_valid(yp, n):
+    """移動平均（= np.convolve(yp, ones(n)/n, "valid")），用累加和 O(N)。
+    12-04 實機：steady_mean 視窗 = 1 % 長度（1–2 M 點 → 1–2 萬點），convolve 是 O(N×n)，
+    一個 case 算 rail 平均卡好幾分鐘（擷取停在「讀波形／存檔」）。"""
+    yp = np.asarray(yp, float)
+    n = int(n)
+    if n <= 1:
+        return yp.copy()
+    c = np.cumsum(np.concatenate([[0.0], yp]))
+    return (c[n:] - c[:-n]) / n
 
 
 def first_cross(t, y, thr, rising=True):
