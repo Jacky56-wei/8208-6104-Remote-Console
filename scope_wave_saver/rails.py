@@ -7,17 +7,26 @@ MASTER_DEF, SLAVE_DEF = "8208HD", "6104B"
 MODELS = (SLAVE_DEF, MASTER_DEF)
 ROLE = {MASTER_DEF: "主", SLAVE_DEF: "輔"}
 NCH = {"8208HD": 8, "6104B": 4}
-# 預設 bus name：同 u2core/scope2 A8_NAMES（主 8 CH）/ B4_NAMES（輔 4 CH）
-NAMES = {"8208HD": ["CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn"],
-         "6104B": ["VIN", "VBUS", "BUSPG", "IBUS"]}
-# 列表列序（與示波器 CH 編號分開）：輔機 VIN, VBUS, IBUS, BUSPG，再主機 CORE … RSTn
-# 6104B 硬體通道仍是 C1 VIN、C2 VBUS、C3 BUSPG、C4 IBUS（NAMES 不變）
+# 預設 bus name（示波器實際接線）
+# 2026-12-04 使用者：「主 ch8 改 VIN 當 trigger，slave ch1 改為 RSTn」→ 主 C8 = VIN（主觸發）、輔 C1 = RSTn
+NAMES = {"8208HD": ["CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "VIN"],
+         "6104B": ["RSTn", "VBUS", "BUSPG", "IBUS"]}
+TRIG_NAME = "VIN"                 # 主觸發訊號（預設觸發通道 = 主機上這個名字的通道）
+# 列表列序（與示波器 CH 編號分開，只看訊號名）：VIN, VBUS, IBUS, BUSPG，再 CORE … RSTn
 SIGNAL_ORDER = ("VIN", "VBUS", "IBUS", "BUSPG",
                 "CORE", "DDRVPP", "GPIO", "DDRIO", "PHYIO", "NFIO", "NFCORE", "RSTn")
 VNOM = {"CORE": 0.84, "DDRVPP": 2.5, "GPIO": 1.8, "DDRIO": 1.2, "PHYIO": 1.2, "NFIO": 1.2, "NFCORE": 0.9, "RSTn": 1.8,
         "VIN": 12.0, "VBUS": 12.0, "BUSPG": 3.3, "IBUS": 0.0}
 UNIT_A = {"IBUS"}                 # 電流通道（單位 A；Auto scale 不動；上電時序只報峰值）
 LOGIC = {"RSTn", "BUSPG"}         # 邏輯訊號：上電時序用單一「高準位門檻」（預設 0.7 × 標稱 = CMOS V_IH）
+
+
+def find(name):
+    """訊號名 → (model, ch)；找不到 → (None, None)"""
+    for m, names in NAMES.items():
+        if name in names:
+            return m, names.index(name) + 1
+    return None, None
 
 
 def kind(name):

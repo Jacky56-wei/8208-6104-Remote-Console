@@ -22,21 +22,21 @@ def _wave(t0, t1, v0, v1, n=2000, tmin=-1e-3, tmax=5e-3):
 def _waves_up():
     """主機 CORE 比輔機 VBUS 更早到（用來證明列序不是時間序）。"""
     # name: (t_lo, t_hi, nom)
-    times = {
-        ("6104B", 1, "VIN"):     (0.10e-3, 0.20e-3, 12.0),
-        ("6104B", 2, "VBUS"):    (0.80e-3, 0.90e-3, 12.0),
-        ("6104B", 3, "BUSPG"):   (0.30e-3, 0.35e-3, 3.3),
-        ("8208HD", 1, "CORE"):   (0.40e-3, 0.55e-3, 0.84),
-        ("8208HD", 2, "DDRVPP"): (1.00e-3, 1.20e-3, 2.5),
-        ("8208HD", 8, "RSTn"):   (2.00e-3, 2.05e-3, 1.8),
+    times = {                                   # 通道照 rails.NAMES（12-04 起主 C8 = VIN、輔 C1 = RSTn）
+        "VIN":    (0.10e-3, 0.20e-3, 12.0),
+        "VBUS":   (0.80e-3, 0.90e-3, 12.0),
+        "BUSPG":  (0.30e-3, 0.35e-3, 3.3),
+        "CORE":   (0.40e-3, 0.55e-3, 0.84),
+        "DDRVPP": (1.00e-3, 1.20e-3, 2.5),
+        "RSTn":   (2.00e-3, 2.05e-3, 1.8),
     }
     waves = {}
-    for (m, ch, nm), (lo, hi, nom) in times.items():
-        waves[(m, ch)] = _wave(lo, hi, 0.0, nom)
+    for nm, (lo, hi, nom) in times.items():
+        waves[R.find(nm)] = _wave(lo, hi, 0.0, nom)
     # IBUS 電流：峰值在中間，無 t_on
     t = np.linspace(-1e-3, 5e-3, 2000)
     y = 0.05 + 0.2 * np.exp(-((t - 0.5e-3) / 0.2e-3) ** 2)
-    waves[("6104B", 4)] = (t, y)
+    waves[R.find("IBUS")] = (t, y)
     return waves
 
 
@@ -45,8 +45,12 @@ class SignalOrderTest(unittest.TestCase):
         self.assertEqual(R.all_names(), WANT)
         self.assertEqual(R.MODELS, (R.SLAVE_DEF, R.MASTER_DEF))
         self.assertEqual([x["name"] for x in SQ.default_rails()], WANT)
-        # 6104B 硬體通道不變
-        self.assertEqual(R.NAMES[R.SLAVE_DEF], ["VIN", "VBUS", "BUSPG", "IBUS"])
+        # 12-04 接線：主 C8 = VIN（主觸發）、輔 C1 = RSTn
+        self.assertEqual(R.NAMES[R.SLAVE_DEF], ["RSTn", "VBUS", "BUSPG", "IBUS"])
+        self.assertEqual(R.NAMES[R.MASTER_DEF][7], "VIN")
+        self.assertEqual(R.find("VIN"), (R.MASTER_DEF, 8))
+        self.assertEqual(R.find("RSTn"), (R.SLAVE_DEF, 1))
+        self.assertEqual(R.TRIG_NAME, "VIN")
         by = {x["name"]: x["ch"] for x in SQ.default_rails()}
         self.assertEqual(by["IBUS"], 4)
         self.assertEqual(by["BUSPG"], 3)

@@ -20,6 +20,7 @@ import datetime as _dt
 import json
 import os
 import queue
+import re
 import sys
 import threading
 import tkinter as tk
@@ -29,7 +30,7 @@ from .tooldir import setup as _tool_setup  # noqa: E402
 _TOOL = _tool_setup() or os.environ.get("U2_TOOL_DIR") or ""   # 自動找 Autotest_tool（見 tooldir.py）
 
 from . import tkfit as TF  # noqa: E402
-from .rails import MASTER_DEF, NAMES, NCH, SLAVE_DEF, UNIT_A, VNOM  # noqa: E402
+from .rails import MASTER_DEF, NAMES, NCH, SLAVE_DEF, TRIG_NAME, UNIT_A, VNOM  # noqa: E402
 
 PASS_C, FAIL_C, ERR_C = ("#1a7f37", "#dafbe1"), ("#cf222e", "#ffebe9"), ("#9a6700", "#fff8c5")
 TITLE_M = {"8208HD": "WaveRunner 8208HD（8 CH）", "6104B": "HDO6104B（4 CH）"}
@@ -48,9 +49,10 @@ def settings_path():
 
 
 # 自動儲存的欄位（密碼不存）
+GATE_FAIL = ("記 FAIL、繼續下一個", "停止（留現場）")     # 認碟關卡逾時（12-04 使用者：ramp 超出一定值就會認不到 NVMe）
 SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
-             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s",
+             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s", "nvme_gate_fail",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
              "shot_every", "live", "ref", "ps_volt", "ps_curr")
 
@@ -150,6 +152,10 @@ class WaveSaverUI(tk.Tk):
                     self.v[k].set(d[k])
                 except (tk.TclError, ValueError):
                     pass
+        mt = re.match(r"\s*C(\d+)", str(d.get("trig_src", "")))
+        if mt and 1 <= int(mt.group(1)) <= NCH[MASTER_DEF]:          # 12-04 主 C8 改接 VIN：舊設定「C8  RSTn」→ 名字跟現在接線
+            c = int(mt.group(1))
+            self.v["trig_src"].set(f"C{c}  {NAMES[MASTER_DEF][c - 1]}")
         if str(d.get("arb_lb", "")).strip().upper() in ("VIN 12V", "VIN"):   # 12-02 起 CH3 標籤不帶電壓
             self.v["arb_lb"].set(f"CH{self._arb_sel_ch()}")
         self.v["ps_volt"].set("0")                    # 電源手動每次開程式都從 0 V 開始（不沿用上次）
@@ -161,6 +167,7 @@ class WaveSaverUI(tk.Tk):
         try:
             self._style_ch_btns()
             self._pick_tpl(self.v["arb_tpl"].get() or "SV3", keep_slope=True)
+            self._sync_trig_level()
             self._nvme_toggle(start=False)
         except Exception:  # noqa: BLE001
             pass
@@ -1104,13 +1111,13 @@ class WaveSaverUI(tk.Tk):
         ttk.Combobox(g, textvariable=self.master_model, values=["8208HD", "6104B"], state="readonly", width=8).grid(
             row=0, column=1, sticky="w", padx=(6, 18))
         srcs = [f"C{i + 1}  {n}" for i, n in enumerate(NAMES[MASTER_DEF])]
-        rstn = next((s for s in srcs if s.endswith("RSTn")), srcs[-1])
+        tsrc = next((s for s in srcs if s.split()[-1] == TRIG_NAME), srcs[-1])
         ttk.Label(g, text="觸發通道", style="Trig.TLabel").grid(row=0, column=2, sticky="w")
-        cb_src = ttk.Combobox(g, textvariable=self._sv("trig_src", rstn), values=srcs, state="readonly", width=12)
+        cb_src = ttk.Combobox(g, textvariable=self._sv("trig_src", tsrc), values=srcs, state="readonly", width=12)
         cb_src.grid(row=0, column=3, sticky="w", padx=(6, 18))
         cb_src.bind("<<ComboboxSelected>>", self._on_trig_src)
         ttk.Label(g, text="準位", style="Trig.TLabel").grid(row=0, column=4, sticky="w")
-        ttk.Spinbox(g, textvariable=self._sv("trig_level", f"{VNOM['RSTn'] * 0.5:g}"), from_=-50, to=50, increment=0.01,
+        ttk.Spinbox(g, textvariable=self._sv("trig_level", f"{self._trig_vnom(TRIG_NAME) * 0.5:g}"), from_=-50, to=50, increment=0.01,
                     width=7).grid(row=0, column=5, sticky="w", padx=(6, 2))
         ttk.Label(g, text="V").grid(row=0, column=6, sticky="w")
         ttk.Label(g, text="斜率", style="Trig.TLabel").grid(row=1, column=0, sticky="w", pady=(6, 0))
@@ -1170,15 +1177,56 @@ class WaveSaverUI(tk.Tk):
         if d:
             self.v["folder"].set(d)
 
-    def _on_trig_src(self, _e=None):
-        """換觸發通道 → 準位改成該通道標稱的 50 %"""
+    def _arb_vtop(self):
+        """這組 ARB 的最高電壓（V）；算不出來 → 0"""
+        try:
+            tpl, p = self._arb_params()
+            return float(self._T.vmax(tpl, p) or 0.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def _trig_vnom(self, name):
+        """觸發通道的「滿幅」：VIN／VBUS 跟 ARB 最高電壓走（PJ2 M.2 = 3.3 V、PCIe 卡 = 12 V），其他用標稱"""
+        if name in ("VIN", "VBUS"):
+            vt = self._arb_vtop() if hasattr(self, "_T") and "arb_tpl" in getattr(self, "v", {}) else 0.0
+            if vt > 0:
+                return vt
+        return VNOM.get(name, 0) or 0.0
+
+    def _trig_src_name(self):
         parts = self.v["trig_src"].get().split()
-        vnom = VNOM.get(parts[-1] if len(parts) >= 2 else "", 0)
+        return parts[-1] if len(parts) >= 2 else ""
+
+    def _on_trig_src(self, _e=None):
+        """換觸發通道 → 準位改成該通道滿幅的 50 %（VIN = ARB 最高電壓的 50 %）"""
+        vnom = self._trig_vnom(self._trig_src_name())
         if vnom:
             self.v["trig_level"].set(f"{vnom * 0.5:g}")
 
+    def _sync_trig_level(self):
+        """觸發在 VIN／VBUS：準位不在 ARB 範圍 5–95 % 內（例 VIN 從 12 V 換成 3.3 V、舊設定的 RSTn 0.9 V）→ 改成 50 %"""
+        nm = self._trig_src_name()
+        if nm not in ("VIN", "VBUS") or "trig_level" not in self.v:
+            return
+        top = self._trig_vnom(nm)
+        if top <= 0:
+            return
+        try:
+            lv = float(self.v["trig_level"].get())
+        except ValueError:
+            lv = -1.0
+        if not (0.05 * top <= lv <= 0.95 * top):
+            self.v["trig_level"].set(f"{top * 0.5:g}")
+            if hasattr(self, "log"):
+                self.log(f"主觸發 {nm} 準位 {lv:g} V 不在 ARB 0–{top:g} V 的 5–95 % → 改 {top * 0.5:g} V")
+
     def _sync_trig_from_tpl(self):
-        """斜率跟 Test ID 走（3、5 = Either；10、11、12 = Falling）；自訂 ARB 不改；使用者改過斜率則不覆蓋"""
+        """斜率跟 Test ID 走（3、5 = Either；10、11、12 = Falling）；自訂 ARB 不改；使用者改過斜率則不覆蓋。
+        觸發在 VIN 時，準位也跟 ARB 電壓檢查一次"""
+        try:
+            self._sync_trig_level()
+        except Exception:  # noqa: BLE001
+            pass
         if getattr(self, "_trig_slope_user", False) or "trig_slope" not in self.v:
             return
         sl = self._T.TID_SLOPE.get(self.v["arb_tpl"].get())
@@ -1261,10 +1309,14 @@ class WaveSaverUI(tk.Tk):
         cg.pack(side="left")
         self.Tip(cg, "按 ⚡ ARB＋擷取 後先 rescan，認到才跑第一個 case（認不到 → 不開始，N6705 不動）；"
                      "每個 case 跑完：沒認到（掉盤／降速…）就一直 rescan，認到才跑下一個 case；"
-                     "超過「最多等」還認不到 → 停止（波形保留、N6705 輸出不關，留現場）")
+                     "超過「最多等」還認不到 → 看右邊的選項：繼續下一個 case（記 FAIL）或停止（波形保留、N6705 輸出不關，留現場）")
         ttk.Label(rg, text="　最多等").pack(side="left")
         ttk.Entry(rg, textvariable=self._sv("nvme_gate_s", "120"), width=5).pack(side="left", padx=2)
-        ttk.Label(rg, text="s，認不到 → 停止").pack(side="left")
+        ttk.Label(rg, text="s，認不到 →").pack(side="left")
+        cf = ttk.Combobox(rg, textvariable=self._sv("nvme_gate_fail", GATE_FAIL[0]), values=GATE_FAIL, state="readonly", width=16)
+        cf.pack(side="left", padx=2)
+        self.Tip(cf, "ramp 太慢 DUT 可能就認不到 NVMe：選「記 FAIL、繼續」可以一次跑完所有 case 找出界線；"
+                     "「停止（留現場）」= 第一個認不到的 case 就停，N6705 輸出不關")
         r2 = ttk.Frame(nl)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
@@ -1593,6 +1645,7 @@ class WaveSaverUI(tk.Tk):
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
                 "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
+                "gate_fail": "stop" if self.v["nvme_gate_fail"].get() == GATE_FAIL[1] else "next",
                 "pre": bool(self.v["nvme_gate"].get()),     # 12-02：開始前也先認碟
                 "host_os": dict(getattr(self, "_host_os", None) or {}),   # 報告「測試主機」段：作業系統等
                 "fail_rate": getattr(self, "_nvme_fail_rate", 0.0), "sim_seq": getattr(self, "_nvme_sim_seq", "")}
@@ -2011,7 +2064,7 @@ class WaveSaverUI(tk.Tk):
         try:
             tlv = float(self.v["trig_level"].get())
         except ValueError:
-            tlv = VNOM["RSTn"] * 0.5
+            tlv = self._trig_vnom(TRIG_NAME) * 0.5
         trig = {"src": self.v["trig_src"].get().split()[0], "level": tlv, "slope": self.v["trig_slope"].get()}
         force = bool(self.v["arb_force"].get())
         return dict(count=n, trig_timeout_s=to, base=base, prefix=self.v["prefix"].get().strip(),
@@ -2024,12 +2077,7 @@ class WaveSaverUI(tk.Tk):
 
     def _autoscale_plan(self):
         """強制擷取後 Auto scale：電壓通道用標稱；VIN／VBUS 用這組 ARB 的最高電壓"""
-        vtop = 0.0
-        try:
-            tpl, p = self._arb_params()
-            vtop = float(self._T.vmax(tpl, p) or 0.0)
-        except Exception:  # noqa: BLE001
-            vtop = 0.0
+        vtop = self._arb_vtop()
         plan = {}
         for m in NCH:
             rows = []
