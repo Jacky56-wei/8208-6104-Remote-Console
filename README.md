@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.039 測試主機 Linux／Win11 切換＋Windows 更新（2026-12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「我說的是 Linux Windows 切換設定」「然後把 Windows 更新也加入」）
+
+- ④ 卡改名「測試主機：Linux／Win11 切換＋自動認碟」，最上面加「測試主機 OS」一列（不管有沒有啟用自動認碟都顯示）：目前 OS（u2agent／w2agent 版本）、下次開機 Linux／Win11、設為預設 OS、**切換並重開**、重新讀取、Win11 狀態…。直接用 All in Test 的 `u2core.osswitch.row`（同一份元件、同一條 pclink；Token 依 OS 自動換）。
+- 同一列加「**Windows 更新…**」：開 All in Test「Windows 效能工具 → Windows Update」同一個面板（`lrc_win/win_update_ui.WinUpdatePanel`，經 `win11host.WinLink` 接到同一條 pclink）：① 開始轉送（測試主機不能上網時經中控 PC 連 Microsoft）→ ② 檢查更新 → ③ 安裝勾選的 → 重新開機。只有連著 Win11（w2agent）時能按；關視窗／關程式會先停轉送（w2agent 還原 proxy）。
+- 防呆：擷取中不能切 OS、不能開 Windows 更新；切 OS 重開中按 ▶／⚡ 會擋下（「測試主機正在切換 OS／重開」）。pclink 的自動重連不受影響（擷取中照樣重連）。
+- 打包：`ScopeWaveSaver.spec` 加 `u2core.pilltoggle／boottime／wininspect`、`win11host`、`lrc_win` 的 `hostcmd／ssst_theme／win_update／win_update_ui`。
+- 測試：`tests` 151 passed；`gui_smoke_simple.py` 9 passed（新增：OS 列各控制項 `winfo_ismapped` 且高度 > 4、示範模式切換鈕停用、沒連 Win11 時 Windows 更新擋下並說原因、假 Win11 連線時視窗打得開、面板按鈕與記錄框都有顯示、再按不開第二個）。**未實機（實際切換重開、Windows Update 轉送／安裝）。**
+
 ## 0.038 每個 case 完 PS_ON 重開主機再跑下一個 ARB（2026-12-04 使用者：「每次完一個 test case，就重開機上下一個 arb，不然會有 vbus 存在 1v 問題」）
 
 - 原因（使用者分析）：Host 開著時 PERST#（Host 推挽，主要來源）／CLKREQ#／PEWAKE# 經 DUT 端 10 kΩ pull-up 反灌到 P_SB＝VBUS，DUT VIN 關了 VBUS 還停在約 1 V，DUT 沒真的斷電 → 第二次熱上下電認不到碟。

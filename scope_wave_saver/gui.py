@@ -6,7 +6,8 @@
   ① 儀器連線（8208HD 主／6104B 輔／N6705；背景自動連線、對時、主輔同步、Auto scale）
   ② N6705 ARB 設定：Test ID 3／5／10／11／12，或「自訂 ARB」（u2core.arbmodule.ArbPanel，N6705 前面板全部形狀）
   ③ 觸發＋擷取：主觸發通道／準位／斜率、時基、次數、存檔位置
-  ④ 自動認碟：測試主機 agent（Windows w2agent／Linux u2agent，u2core.pclink 開程式自動連線）NVMe rescan
+  ④ 自動認碟：測試主機 agent（Windows w2agent／Linux u2agent，u2core.pclink 開程式自動連線）NVMe rescan；
+     測試主機 OS 切換（Linux／Win11 雙系統，u2core.osswitch：下次開機、設為預設、切換並重開）
      （手動 ↻、上電／ARB 後自動 rescan 判定）
   右欄：兩台實機畫面（SCREEN_DUMP 上下接合）、Rail 時序整理、NVMe 認碟表（擷取結果卡 12-02 拿掉）
 拿掉：DUT 規格／設計表判比、通道＋bus name 表、P1–P24、上電時序、突波雜訊、合一張、讀回／寫入儀器設定。
@@ -56,6 +57,23 @@ SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level"
              "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s", "nvme_gate_fail", "nvme_reboot", "nvme_reboot_each",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
              "shot_every", "live", "ref", "ps_volt", "ps_curr")
+
+
+class _HostS:
+    """給 u2core.osswitch.row 用的 S：其他都交給 All in Test 共用的 shared S，只有
+    test_running（擷取中不能切 OS）與 sim（示範模式）換成這支工具的。pclink 本身的 any_running 不動（擷取中照樣自動重連）"""
+
+    def __init__(self, S, busy, sim):
+        self._S, self._busy, self.sim = S, busy, sim
+
+    def test_running(self):
+        try:
+            return bool(self._busy())
+        except Exception:  # noqa: BLE001
+            return True
+
+    def __getattr__(self, k):
+        return getattr(self._S, k)
 
 
 class WaveSaverUI(tk.Tk):
@@ -312,7 +330,7 @@ class WaveSaverUI(tk.Tk):
         self.left_stack = stack
         self._arb_card(self._left_card("arb", "N6705 ARB 設定（Test ID 或自訂）", 2))
         self._trigger(self._left_card("trig", "觸發＋擷取（主觸發、時基、次數、存檔）", 3))
-        self._nvme_card(self._left_card("nvme_cfg", "自動認碟（測試主機 w2agent／u2agent NVMe rescan）", 4))
+        self._nvme_card(self._left_card("nvme_cfg", "測試主機：Linux／Win11 切換＋自動認碟（NVMe rescan）", 4))
         self._monitor(body)
         self.after(200, self._restore_sashes)
         self.after(400, lambda: self.body.pw.bind("<ButtonRelease-1>", lambda _e: self._persist_sash(), add="+"))
@@ -1414,6 +1432,7 @@ class WaveSaverUI(tk.Tk):
         row.pack(fill="x")
         ttk.Checkbutton(row, text="啟用自動認碟（測試主機 NVMe rescan）", variable=self._bv("nvme_on", False),
                         command=self._nvme_toggle).pack(side="left")
+        self._os_row_build(f)
         self.nvme_box = ttk.Frame(f)
         # 2026-12-02 使用者：「認碟後，碟機資訊 show 在空白地方」→ 設定列靠左，右邊空白放碟機資訊
         nl = ttk.Frame(self.nvme_box)
@@ -1489,6 +1508,111 @@ class WaveSaverUI(tk.Tk):
         self.v_nvme_hint = tk.StringVar(self, value="")
         ttk.Label(nl, textvariable=self.v_nvme_hint, style="U.Muted.TLabel").pack(anchor="w", pady=(4, 0))
         # 預設關閉：不 pack nvme_box（收合不留空白）
+
+    def _os_row_build(self, f):
+        """2026-12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「Linux Windows 切換設定」
+        → 測試主機雙系統（同一顆開機碟 Linux＋Win11）切換：直接用 All in Test 的 u2core.osswitch.row
+        （目前 OS、下次開機 Linux／Win11、設為預設 OS、切換並重開、Win11 狀態…），跟 All in Test 同一份元件、同一個 pclink。
+        擷取中不能切；切換中不能開始擷取。不管有沒有啟用自動認碟都顯示。"""
+        self.os_row = None
+        try:
+            from u2core import osswitch, pclink
+            L = self.pclink if self.pclink is not None else pclink.get(self)
+            busy = lambda: bool(self.cap is not None and self.cap.running)   # noqa: E731
+            S = _HostS(L.S, busy, tk.BooleanVar(self, value=bool(self.demo)))
+            box = ttk.Frame(f)
+            box.pack(fill="x", pady=(6, 2))
+            self.os_row = osswitch.row(box, S)
+            self.os_row.pack(fill="x")
+            # 12-05 使用者：「然後把 Windows 更新也加入」→ 跟 All in Test「Windows 效能工具 → Windows Update」同一個面板
+            bwu = ttk.Button(self.os_row.btn_col, text="Windows 更新…", width=14, command=self._win_update_open)
+            bwu.pack(side="left", padx=(6, 0))
+            self.btn_winupd = bwu
+            self.Tip(bwu, "Win11 測試主機的 Windows Update（All in Test 同一個面板）：\n"
+                          "① 開始轉送（測試主機不能上網時，經中控 PC 連 Microsoft 更新網域）→ ② 檢查更新 → ③ 安裝勾選的 → 需要時重新開機。\n"
+                          "只給 Win11（w2agent，乙太網連線）；擷取中不能開")
+            self._os_btn_tick()
+            self.Tip(self.os_row.cur_label, "目前連著的測試主機 OS（w2agent = Win11、u2agent = Linux）；"
+                                            "切換後同一個 IP、Token 依 OS 自動換，④ 認碟跟著新 OS 走")
+        except Exception as e:  # noqa: BLE001
+            ttk.Label(f, text=f"⚠ 測試主機 OS 切換載入失敗（u2core.osswitch）：{e}", style="U.Muted.TLabel").pack(anchor="w")
+
+    def _os_btn_tick(self):
+        """Windows 更新鈕：只有連著 Win11（w2agent）、沒有擷取、沒在切 OS 時能按"""
+        b = getattr(self, "btn_winupd", None)
+        if b is None:
+            return
+        try:
+            from u2core import osswitch
+            ok = (not self.demo and osswitch.current_os(self.pclink) == "windows"
+                  and not (self.cap is not None and self.cap.running) and not self._os_switching())
+            b.state(["!disabled"] if ok else ["disabled"])
+            self.after(1500, self._os_btn_tick)
+        except tk.TclError:
+            pass
+        except Exception:  # noqa: BLE001
+            self.after(1500, self._os_btn_tick)
+
+    def _win_update_open(self):
+        """Windows 更新視窗：All in Test 的 lrc_win/win_update_ui.WinUpdatePanel，接到同一條 pclink（win11host.WinLink）"""
+        w = getattr(self, "_wu_win", None)
+        if w is not None:
+            try:
+                w.deiconify()
+                w.lift()
+                return
+            except tk.TclError:
+                self._wu_win = None
+        if self.cap is not None and self.cap.running:
+            self.v_status.set("✗ 擷取中不能做 Windows 更新")
+            return
+        try:
+            import lrc_win  # noqa: F401  （把 console 模組資料夾加到 sys.path）
+            import win11host
+            import win_update_ui
+            L = self.pclink
+            link = win11host.WinLink(get_link=lambda: L)
+            if not link.is_windows():
+                self.v_status.set("✗ Windows 更新只給 Win11 測試主機：先切到 Win11（w2agent 連上）")
+                return
+            w = tk.Toplevel(self)
+            w.title("測試主機 Windows 更新（Win11 · w2agent）")
+            w.geometry("980x620")
+            box = ttk.Frame(w, padding=8)
+            box.pack(fill="both", expand=True)
+            logbox = tk.Text(box, height=6, wrap="word")
+
+            def say(t):
+                try:
+                    logbox.insert("end", f"{time.strftime('%H:%M:%S')}  {t}\n")
+                    logbox.see("end")
+                except tk.TclError:
+                    pass
+                self.log(f"Windows 更新：{t}")
+            app = win11host._AppShim(w, link, getattr(L, "S", None), say=say)
+            app.link = link
+            panel = win_update_ui.WinUpdatePanel(box, app, say=say)
+            logbox.pack(side="bottom", fill="x", pady=(6, 0))      # 記錄先排在最下面（不被 expand 的面板擠成 0 高）
+            panel.pack(fill="both", expand=True)
+
+            def close():
+                try:
+                    panel.shutdown()                                # 停止轉送 → w2agent 還原測試主機 proxy
+                except Exception:  # noqa: BLE001
+                    pass
+                self._wu_win = None
+                w.destroy()
+            w.protocol("WM_DELETE_WINDOW", close)
+            self._wu_win, self._wu_panel, self._wu_close = w, panel, close
+        except Exception as e:  # noqa: BLE001
+            self.v_status.set(f"✗ Windows 更新開不起來：{type(e).__name__}: {e}")
+            self.log(f"⚠ Windows 更新開不起來：{type(e).__name__}: {e}")
+
+    def _os_switching(self):
+        try:
+            return bool(self.os_row is not None and self.os_row.os_state.get("busy"))
+        except Exception:  # noqa: BLE001
+            return False
 
     def _nvme_info_build(self, parent):
         """④ 右邊：碟機資訊（型號／序號／韌體／容量／Link／BDF／裝置；判定上色）。認碟前顯示提示。"""
@@ -2320,6 +2444,9 @@ class WaveSaverUI(tk.Tk):
         from .capture import Capture
         if self.cap is not None and self.cap.running:
             return
+        if self._os_switching():
+            self.v_status.set("✗ 測試主機正在切換 OS／重開，等它回來再開始")
+            return
         self._read_back_now()
         self.autosave()
         cfg = self._capture_cfg(count)
@@ -2607,6 +2734,11 @@ class WaveSaverUI(tk.Tk):
 
     def _quit(self):
         self.autosave()
+        if getattr(self, "_wu_win", None) is not None:      # Windows 更新轉送開著 → 先停（w2agent 還原測試主機 proxy）
+            try:
+                self._wu_close()
+            except Exception:  # noqa: BLE001
+                pass
         if self.cap is not None:
             self.cap.stop()
             if self.cap.running and self.cap.cfg.get("arb"):
