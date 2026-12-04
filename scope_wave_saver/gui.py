@@ -152,10 +152,15 @@ class WaveSaverUI(tk.Tk):
                     self.v[k].set(d[k])
                 except (tk.TclError, ValueError):
                     pass
-        mt = re.match(r"\s*C(\d+)", str(d.get("trig_src", "")))
-        if mt and 1 <= int(mt.group(1)) <= NCH[MASTER_DEF]:          # 12-04 主 C8 改接 VIN：舊設定「C8  RSTn」→ 名字跟現在接線
+        mt = re.match(r"\s*C(\d+)\s*(\S*)", str(d.get("trig_src", "")))
+        if mt and 1 <= int(mt.group(1)) <= NCH[MASTER_DEF]:          # 12-04 接線改過：名字跟現在接線走
             c = int(mt.group(1))
-            self.v["trig_src"].set(f"C{c}  {NAMES[MASTER_DEF][c - 1]}")
+            now = NAMES[MASTER_DEF][c - 1]
+            self.v["trig_src"].set(f"C{c}  {now}")
+            if mt.group(2) and mt.group(2) != now:                   # 這個通道換了訊號 → 準位改成新訊號的 50 %
+                vn = self._trig_vnom(now)
+                if vn:
+                    self.v["trig_level"].set(f"{vn * 0.5:g}")
         if str(d.get("arb_lb", "")).strip().upper() in ("VIN 12V", "VIN"):   # 12-02 起 CH3 標籤不帶電壓
             self.v["arb_lb"].set(f"CH{self._arb_sel_ch()}")
         self.v["ps_volt"].set("0")                    # 電源手動每次開程式都從 0 V 開始（不沿用上次）

@@ -7,7 +7,7 @@
 
 繼電器設定跟 All in Test tool 共用（%APPDATA%/U2TestSuite/shared.json）：
   usbrelay.backend／usbrelay.serial（裝置）、spor.relay_ch（通道，預設 1）、spor.relay_wiring（接法，預設 NC）。
-流程：PS_ON# 放開（主機斷電）→ 至少停 off_s，且等到測試主機連線真的斷掉（最多 drop_s）→ PS_ON# 拉低（開機）
+流程：PS_ON# 放開（主機斷電）→ 停 off_s（5 s）→ PS_ON# 拉低（開機）
 → 等 w2agent／u2agent 重新連上（最多 boot_s）→ 再等 settle_s（Windows 列舉完 NVMe）。
 DUT 的 VIN（N6705）不動：重開期間 DUT 照樣有電。
 """
@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import time
 
-OFF_S = 10.0          # PS_ON# 放開至少多久（ATX 電源完全關閉）
-DROP_S = 40.0         # 等測試主機連線斷掉最多多久（12-04 實機：pclink 偵測斷線要 1 分多鐘，等不到就照樣開機）
+OFF_S = 5.0           # PS_ON# 放開多久就開機（12-04 使用者：「USB relay … 改為 5 秒開機」）
+DROP_S = 5.0          # 不等 pclink 偵測斷線（實機要 1 分多鐘）：放開 OFF_S 就拉低開機；開機後再等「斷線 → 連上」
 BOOT_S = 240.0        # 開機到 agent 重新連上最多多久
 SETTLE_S = 5.0        # 連上之後再等一下（Windows 列舉裝置）
 POLL_S = 1.0
@@ -59,7 +59,7 @@ def cycle(relay, state, log=print, stop_evt=None, off_s=OFF_S, drop_s=DROP_S, bo
     try:
         log(f"⏻ 測試主機重開：PS_ON# 放開（{relay.desc() if hasattr(relay, 'desc') else 'USB 繼電器'}）")
         relay.host(False)
-        while True:                                   # 至少 off_s，且看到連線斷掉（最多 drop_s）
+        while True:                                   # 停 off_s（看到斷線也至少停 off_s）
             dt = now() - t0
             if stopped():
                 return False, "使用者停止"
@@ -69,9 +69,7 @@ def cycle(relay, state, log=print, stop_evt=None, off_s=OFF_S, drop_s=DROP_S, bo
         gone = state() != "ok"
         relay.host(True)
         t_on = now()
-        log(f"⏻ PS_ON# 拉低（開機），斷電 {t_on - t0:.0f} s"
-            + ("" if gone else "（主機連線一直沒斷，可能繼電器沒接到 PS_ON#）")
-            + f" → 等測試主機回來（最多 {boot_s:g} s）")
+        log(f"⏻ PS_ON# 拉低（開機），斷電 {t_on - t0:.0f} s → 等測試主機斷線再連回（最多 {boot_s:g} s）")
         # 12-04 實機：PS_ON 放開 40 s 內 pclink 還是 "ok"（斷線偵測要 1 分多鐘）→ 開機後一定要先看到「斷線」，
         # 再看到「連上」才算回來；不然會把舊連線當成已經開機完成。
         seen_lost = gone

@@ -131,9 +131,9 @@ def _run(sim_seq, reboot_result=True, pre=True, gate_s=2):
         return False, "繼電器開不起來（假）"
     p = {"vin": "3.3", "t1": "2.2", "dir": "上"}
     cfg = dict(count=2, trig_timeout_s=0, base=tempfile.mkdtemp(), prefix="h",
-               chans={"8208HD": [(8, "VIN")], "6104B": [(1, "RSTn")]},
+               chans={"8208HD": [(8, "RSTn")], "6104B": [(1, "VIN")]},
                fmt={"png": True, "trc": False, "csv": False, "npz": False}, legend="",
-               trig={"src": "C8", "level": 1.65, "slope": "EITHER"}, trig_text="",
+               trig={"src": "C8", "level": 0.9, "slope": "EITHER"}, trig_text="",
                nvme={"on": True, "sim": True, "host": "sim", "auto": True, "settle_s": "0.1", "timeout_s": "1",
                      "retries": "0", "wait_s": 0.1, "gate": True, "gate_s": gate_s, "sim_seq": sim_seq, "pre": pre,
                      "gate_fail": "next", "reboot": reboot},

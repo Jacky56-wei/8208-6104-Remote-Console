@@ -34,7 +34,7 @@ def _run(sim_seq, gate_s, cases=(0, 1), pre=False, gate_fail=None):
         assert ln.wait_up(timeout=10)
     p = {"vin": "12", "t": "10/20", "off": "0.2s"}
     cfg = dict(count=len(cases), trig_timeout_s=0, base=tempfile.mkdtemp(), prefix="g",
-               chans={"8208HD": [(8, "VIN")], "6104B": [(1, "RSTn")]},
+               chans={"8208HD": [(8, "RSTn")], "6104B": [(1, "VIN")]},
                fmt={"png": True, "trc": False, "csv": True, "npz": False}, legend="",
                trig={"src": "C8", "level": 6.0, "slope": "NEG"}, trig_text="",
                nvme={"on": True, "sim": True, "host": "sim", "auto": True, "settle_s": "0.1", "timeout_s": "1",

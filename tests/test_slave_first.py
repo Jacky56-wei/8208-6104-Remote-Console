@@ -22,7 +22,7 @@ def _wave(t0, t1, v0, v1, n=2000, tmin=-1e-3, tmax=5e-3):
 def _waves_up():
     """主機 CORE 比輔機 VBUS 更早到（用來證明列序不是時間序）。"""
     # name: (t_lo, t_hi, nom)
-    times = {                                   # 通道照 rails.NAMES（12-04 起主 C8 = VIN、輔 C1 = RSTn）
+    times = {                                   # 通道照 rails.NAMES（照 rails.NAMES）
         "VIN":    (0.10e-3, 0.20e-3, 12.0),
         "VBUS":   (0.80e-3, 0.90e-3, 12.0),
         "BUSPG":  (0.30e-3, 0.35e-3, 3.3),
@@ -45,12 +45,12 @@ class SignalOrderTest(unittest.TestCase):
         self.assertEqual(R.all_names(), WANT)
         self.assertEqual(R.MODELS, (R.SLAVE_DEF, R.MASTER_DEF))
         self.assertEqual([x["name"] for x in SQ.default_rails()], WANT)
-        # 12-04 接線：主 C8 = VIN（主觸發）、輔 C1 = RSTn
-        self.assertEqual(R.NAMES[R.SLAVE_DEF], ["RSTn", "VBUS", "BUSPG", "IBUS"])
-        self.assertEqual(R.NAMES[R.MASTER_DEF][7], "VIN")
-        self.assertEqual(R.find("VIN"), (R.MASTER_DEF, 8))
-        self.assertEqual(R.find("RSTn"), (R.SLAVE_DEF, 1))
-        self.assertEqual(R.TRIG_NAME, "VIN")
+        # 12-04 中午改回原本接線：主 C8 = RSTn（主觸發）、輔 C1 = VIN
+        self.assertEqual(R.NAMES[R.SLAVE_DEF], ["VIN", "VBUS", "BUSPG", "IBUS"])
+        self.assertEqual(R.NAMES[R.MASTER_DEF][7], "RSTn")
+        self.assertEqual(R.find("RSTn"), (R.MASTER_DEF, 8))
+        self.assertEqual(R.find("VIN"), (R.SLAVE_DEF, 1))
+        self.assertEqual(R.TRIG_NAME, "RSTn")
         by = {x["name"]: x["ch"] for x in SQ.default_rails()}
         self.assertEqual(by["IBUS"], 4)
         self.assertEqual(by["BUSPG"], 3)
