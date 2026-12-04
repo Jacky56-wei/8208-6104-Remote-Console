@@ -52,7 +52,7 @@ def settings_path():
 GATE_FAIL = ("記 FAIL、繼續下一個", "停止（留現場）")     # 認碟關卡逾時（12-04 使用者：ramp 超出一定值就會認不到 NVMe）
 SAVE_KEYS = ("addr_8208HD", "addr_6104B", "addr_N6705", "trig_src", "trig_level", "trig_slope", "trig_mode", "tdiv", "delay",
              "cap_n", "cap_to", "folder", "prefix", "fmt_trc", "fmt_csv", "fmt_npz", "arb_ch", "arb_lb", "arb_tpl",
-             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s", "nvme_gate_fail",
+             "arb_loops", "arb_end", "arb_force", "nvme_on", "nvme_wait", "nvme_gate", "nvme_gate_s", "nvme_gate_fail", "nvme_reboot",
              "nvme_auto", "nvme_settle", "nvme_timeout", "nvme_retries", "nvme_expect", "nvme_stop_drop", "nvme_remove",
              "shot_every", "live", "ref", "ps_volt", "ps_curr")
 
@@ -1293,6 +1293,10 @@ class WaveSaverUI(tk.Tk):
         b2.pack(side="left", padx=(6, 0))
         self.Tip(b2, "測試主機還沒有 Token 時配對一次（Win11：免密碼配對或系統管理員帳密；Linux：SSH 帳密讀 Token）。"
                      "配對結果存在 All in Test 共用設定，兩邊程式共用")
+        b3 = ttk.Button(r, text="⏻ 重開主機…", style="U.Small.TButton", command=self._host_reboot_now)
+        b3.pack(side="left", padx=(6, 0))
+        self.Tip(b3, "用 PS_ON# USB 繼電器把測試主機斷電再開機（繼電器設定跟 All in Test 共用：通道／接法同 SPOR）；"
+                     "DUT 的 VIN 不動。主機回來後會自動 rescan")
         r1 = ttk.Frame(nl)
         r1.pack(fill="x", pady=(6, 0))
         self.cb_nvme_auto = ttk.Checkbutton(r1, text="ARB／上電擷取後自動 rescan 判定", variable=self._bv("nvme_auto", True),
@@ -1317,6 +1321,13 @@ class WaveSaverUI(tk.Tk):
         cf.pack(side="left", padx=2)
         self.Tip(cf, "ramp 太慢 DUT 可能就認不到 NVMe：選「記 FAIL、繼續」可以一次跑完所有 case 找出界線；"
                      "「停止（留現場）」= 第一個認不到的 case 就停，N6705 輸出不關")
+        rr = ttk.Frame(nl)
+        rr.pack(fill="x", pady=(4, 0))
+        crb = ttk.Checkbutton(rr, text="認不到 → PS_ON 繼電器重開測試主機再認", variable=self._bv("nvme_reboot", True))
+        crb.pack(side="left")
+        self.Tip(crb, "2026-12-04 實機：主機重開後第一次斷電再上電認得回來，第二次 rescan 就救不回來。"
+                      "勾選：開始前認不到 → 重開主機再認；case 後超過「最多等」還認不到（且選「記 FAIL、繼續」）"
+                      "→ 這個 case 記 FAIL，重開主機讓下一個 case 從乾淨狀態開始")
         r2 = ttk.Frame(nl)
         r2.pack(fill="x", pady=(4, 0))
         ttk.Label(r2, text="預期 link").pack(side="left")
@@ -1537,6 +1548,43 @@ class WaveSaverUI(tk.Tk):
                 self.q_ui.put(("nvme", {"error": str(e)}, str(e)))
         threading.Thread(target=job, daemon=True).start()
 
+    # ---- 測試主機重開（PS_ON# USB 繼電器；2026-12-04 使用者：「你可以透過 PS_ON relay 去讓主機重開」）
+    def _host_reboot_fn(self):
+        """→ fn(log, stop_evt) → (成功, 說明)；沒有測試主機連線 → None"""
+        if self.demo:
+            def sim(log, stop_evt):
+                log("⏻（示範）PS_ON 重開測試主機")
+                return True, "（示範）測試主機重開完成"
+            return sim
+        L = self.pclink
+        if L is None:
+            return None
+        from . import hostpower as HP
+        return lambda log, stop_evt: HP.reboot(L.S, L.linux_state, log=log, stop_evt=stop_evt)
+
+    def _host_reboot_now(self):
+        """⏻ 重開主機…：確認後背景重開，回來自動 rescan"""
+        from tkinter import messagebox
+        if self.cap is not None and self.cap.running:
+            self.v_status.set("擷取中不能手動重開主機（認碟關卡會自動重開）")
+            return
+        fn = self._host_reboot_fn()
+        if fn is None:
+            self.v_status.set("✗ 測試主機自動連線沒有啟動，不能重開")
+            return
+        if not messagebox.askyesno("重開測試主機", "用 PS_ON# USB 繼電器把測試主機斷電再開機？\n"
+                                   "（DUT 的 VIN 不動；主機上沒存的資料會不見）", parent=self):
+            return
+        self.v_status.set("⏻ 測試主機重開中…")
+
+        def job():
+            ok, msg = fn(self.log, None)
+            self.log(("✓ " if ok else "✗ ") + msg)
+            self.q_ui.put(("status", ("✓ " if ok else "✗ ") + msg))
+            if ok:
+                self.q_ui.put(("call", self._nvme_now))
+        threading.Thread(target=job, daemon=True).start()
+
     # ---- 測試主機（u2core.pclink：Windows w2agent／Linux u2agent，開程式自動連線）
     def _host_start(self):
         """實機：拿 All in Test 共用的 pclink（設定在 %APPDATA%/U2TestSuite/shared.json）→ 背景自動連線。示範：不連。"""
@@ -1645,6 +1693,7 @@ class WaveSaverUI(tk.Tk):
                 "expect": self.v["nvme_expect"].get().strip(), "stop_on_drop": bool(self.v["nvme_stop_drop"].get()),
                 "remove_first": bool(self.v["nvme_remove"].get()),
                 "gate": bool(self.v["nvme_gate"].get()), "gate_s": self.v["nvme_gate_s"].get(),
+                "reboot": self._host_reboot_fn() if self.v["nvme_reboot"].get() else None,
                 "gate_fail": "stop" if self.v["nvme_gate_fail"].get() == GATE_FAIL[1] else "next",
                 "pre": bool(self.v["nvme_gate"].get()),     # 12-02：開始前也先認碟
                 "host_os": dict(getattr(self, "_host_os", None) or {}),   # 報告「測試主機」段：作業系統等
@@ -2039,6 +2088,10 @@ class WaveSaverUI(tk.Tk):
                     self.v_ps_read.set(it[1])
                 elif k == "html":
                     self._on_html(it[1], it[2])
+                elif k == "status":
+                    self.v_status.set(it[1])
+                elif k == "call":
+                    it[1]()
                 elif k == "nvme":
                     rows, note = it[1], it[2]
                     self.log(f"測試主機 NVMe rescan：{note}")

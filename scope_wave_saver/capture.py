@@ -532,14 +532,28 @@ class Capture:
             if res.get("result") == NV.OK:
                 break
         waited = time.monotonic() - t0
+        nxt = str(cfg.get("gate_fail") or "stop") == "next"
+        rb = None
+        if res.get("result") != NV.OK and not self.stop_evt.is_set() and callable(cfg.get("reboot")) and (pre or nxt):
+            rb = self._reboot_rescan(seq, prog)
+            if pre and rb.get("ok") and (rb.get("res") or {}).get("result") == NV.OK:
+                res = rb["res"]
+                res["detail"] = ((res.get("detail") or "") + "（rescan 認不到 → PS_ON 重開測試主機後認到）").strip()
+        if rb is not None and not pre:
+            after = (rb.get("res") or {}).get("result") if rb.get("ok") else None
+            res["reboot"] = {"ok": bool(rb.get("ok")), "msg": rb.get("msg", ""), "after": after}
         if res.get("result") == NV.OK:
             res["detail"] = ((res.get("detail") or "") + f"（第一次 {first}，再 rescan {k} 次、等 {waited:.0f} s 才認到）").strip()
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1)}
             self.log(f"✓ 第 {seq} 次：再 rescan {k} 次（{waited:.0f} s）認到 NVMe → 繼續下一個 case")
-        elif not self.stop_evt.is_set() and not pre and str(cfg.get("gate_fail") or "stop") == "next":
+        elif not self.stop_evt.is_set() and not pre and nxt:
             # 2026-12-04 使用者：「ramp 超出一定值就會認不到 NVMe」→ 這正是要找的界線：記 FAIL、繼續下一個 case
             #（下一個 case ARB 會重新上電，不停、不留現場）
-            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → 記 FAIL、繼續下一個 case）").strip()
+            rbt = ""
+            if rb is not None:
+                rbt = ("；PS_ON 重開測試主機後" + ({NV.OK: "認到 OK"}.get(res["reboot"]["after"], f"仍{res['reboot']['after'] or '認不到'}")
+                                                  if rb.get("ok") else f"沒完成：{rb.get('msg', '')}"))
+            res["detail"] = ((res.get("detail") or "") + f"（等 {waited:.0f} s、rescan {k} 次仍認不到 → 記 FAIL{rbt}、繼續下一個 case）").strip()
             res["gate"] = {"first": first, "rescans": k, "wait_s": round(waited, 1), "timeout": True, "next": True}
             self.gate_fails.append(seq)
             self.log(f"✗ 第 {seq} 次：等 {waited:.0f} s 仍認不到 NVMe → 記 FAIL，繼續下一個 case（下一個 case 重新上電）")
@@ -555,6 +569,26 @@ class Capture:
             self.emit("nvme_drop", {"seq": seq, "nvme": res, "pre": pre})
             self.stop_evt.set()
         return res
+
+    def _reboot_rescan(self, seq, prog=None):
+        """12-04 使用者：「你可以透過 PS_ON relay 去讓主機重開」→ rescan 認不到時用 PS_ON 繼電器重開測試主機，
+        回來後再 rescan 一次。DUT VIN 不動。→ {"ok", "msg", "res"}"""
+        fn = (self.cfg.get("nvme") or {}).get("reboot")
+        if prog:
+            prog("nvme", msg="rescan 認不到 → PS_ON 繼電器重開測試主機")
+        try:
+            ok, msg = fn(self.log, self.stop_evt)
+        except Exception as e:  # noqa: BLE001
+            ok, msg = False, f"測試主機重開失敗：{type(e).__name__}: {e}"
+        self.log(("✓ " if ok else "✗ ") + msg)
+        if not ok or self.stop_evt.is_set():
+            return {"ok": False, "msg": msg}
+        self._nv.kick(seq, "重開測試主機後", 1.0)
+        r2 = self._nv.wait(seq)
+        if r2 is not None:
+            self.log(f"{'✓' if r2.get('result') == NV.OK else '⚠'} 第 {seq} 次：重開測試主機後認碟 {r2.get('result')}"
+                     f"　找到 {r2.get('found', 0)} 顆　link {r2.get('link') or '—'}")
+        return {"ok": True, "msg": msg, "res": r2}
 
     def _nvme_precheck(self, n_tot=0):
         """2026-12-02 使用者：「每個 test case 跑前後都會認碟 PASS，再跑下個 test case?」→「開始前先認碟」。
