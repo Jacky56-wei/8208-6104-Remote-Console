@@ -69,6 +69,28 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(r.seq, [False, True])
         self.assertIn("重新連上", msg)
 
+    def test_slow_lost_detection(self):
+        """實機：放開 40 s 內連線還顯示 ok、開機後才看到斷線 → 要等「斷線 → 再連上」才算完成"""
+        clk, r = Clock(), FakeRelay()
+        st = {"on_at": None}
+
+        def state():
+            if len(r.seq) >= 2 and st["on_at"] is None:
+                st["on_at"] = clk.t
+            if st["on_at"] is None:
+                return "ok"                                   # 斷電期間一直是舊連線
+            dt = clk.t - st["on_at"]
+            return "ok" if dt < 30 else ("lost" if dt < 60 else "ok")
+        ok, msg = HP.cycle(r, state, sleep=clk.sleep, now=clk.now, settle_s=0)
+        self.assertTrue(ok, msg)
+        self.assertIn("開機 6", msg)                           # 60 s 後才算回來，不是 30 s 前的舊連線
+
+    def test_never_lost_reports_wiring(self):
+        clk, r = Clock(), FakeRelay()
+        ok, msg = HP.cycle(r, lambda: "ok", sleep=clk.sleep, now=clk.now, boot_s=60, settle_s=0)
+        self.assertFalse(ok)
+        self.assertIn("PS_ON", msg)
+
     def test_never_back(self):
         clk, r = Clock(), FakeRelay()
         ok, msg = HP.cycle(r, self._state(clk, r, boot_after=1e9), sleep=clk.sleep, now=clk.now, boot_s=60, settle_s=0)
