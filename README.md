@@ -9,7 +9,7 @@
 
 ## 更新紀錄
 
-## 0.037 每個 case 完 PS_ON 重開主機再跑下一個 ARB（2026-12-04 使用者：「每次完一個 test case，就重開機上下一個 arb，不然會有 vbus 存在 1v 問題」）
+## 0.038 每個 case 完 PS_ON 重開主機再跑下一個 ARB（2026-12-04 使用者：「每次完一個 test case，就重開機上下一個 arb，不然會有 vbus 存在 1v 問題」）
 
 - 原因（使用者分析）：Host 開著時 PERST#（Host 推挽，主要來源）／CLKREQ#／PEWAKE# 經 DUT 端 10 kΩ pull-up 反灌到 P_SB＝VBUS，DUT VIN 關了 VBUS 還停在約 1 V，DUT 沒真的斷電 → 第二次熱上下電認不到碟。
 - ④ 自動認碟加「每個 case 完 → PS_ON 重開主機再跑下一個 ARB」（預設勾）：每個 case 結束（最後一個除外）→ PS_ON 放開（主機整機斷電、反灌來源消失），斷電期間 DUT VIN 放電到 0 V 並停在 0 V → 主機開機、看到斷線再連回 → 下一個 ARB。重開失敗只記錄、照樣跑下一個。
