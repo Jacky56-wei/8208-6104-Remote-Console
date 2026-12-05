@@ -307,25 +307,67 @@ class Capture:
                 except Exception:  # noqa: BLE001
                     pass
 
-    def _pm_read(self, seq, t_trig, folder, pre, waves, s_ok):
-        """每次擷取：讀兩台 Pn（示波器值）＋同一筆波形 PC 計算 → {pre}P量測.csv、run 層 P量測整理.csv；回傳列"""
-        from . import pmeas as PM
-        from .rails import NAMES
+    def _pm_show(self):
+        """每次 arm 前確認兩台的量測列有顯示（重連／別人按掉也會補回來；只送 ShowMeasure，不重設 P）"""
         if not self._pm_slots:
-            return []
-        rows = []
+            return
+        for ln in self.links.values():
+            try:
+                ln.call(lambda d: d.w("VBS 'app.Measure.ShowMeasure = True'"))
+            except Disconnected:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _pm_inst(self, seq, s_ok):
+        """擷取完、截實圖前：讀兩台 Pn.out.Result.Value → {model: {p: 值}}"""
+        from . import pmeas as PM
+        out = {}
         for ln in self.links.values():
             m = ln.model
             slots = self._pm_slots.get(m) or []
             if not slots or (m == self.links["slave"].model and not s_ok):
                 continue
             try:
-                inst = ln.call(lambda d, slots=slots, m=m: PM.read(d.q, slots, PM.inst_max(m)))
+                out[m] = ln.call(lambda d, slots=slots, m=m: PM.read(d.q, slots, PM.inst_max(m)))
             except Disconnected:
                 raise
             except Exception as e:  # noqa: BLE001
-                inst = {}
+                out[m] = {}
                 self.log(f"⚠ 第 {seq} 次讀 {m} P 量測失敗：{type(e).__name__}: {e}")
+        return out
+
+    @staticmethod
+    def _pm_labels(rows):
+        """CSV 列 → 波形圖每個通道要標的 P 文字 {(model, ch): ["P1 Mean 0.84 V", …]}（示波器值優先，沒有用 PC 計算）"""
+        from . import figs as FG
+        from .rails import NAMES
+        out = {}
+        for r in rows or []:
+            m = r["示波器"]
+            sig = r["訊號"].split(" → ")[0]
+            if sig not in NAMES.get(m, []):
+                continue
+            v = r["示波器值"] if r["示波器值"] is not None else r["PC 計算"]
+            name = {"MEAN": "Mean", "RISE": "Rise", "DELTA_TIME": "Δt→" + r["訊號"].split(" → ")[-1]}.get(r["參數"], r["參數"])
+            out.setdefault((m, NAMES[m].index(sig) + 1), []).append(f"{r['P']} {name} {FG.pm_text(v, r['單位'])}")
+        return out
+
+    def _pm_read(self, seq, t_trig, folder, pre, waves, s_ok, pm_inst=None):
+        """每次擷取：兩台 Pn（示波器值，_pm_inst 先讀好）＋同一筆波形 PC 計算 → {pre}P量測.csv、run 層 P量測整理.csv；回傳列"""
+        from . import pmeas as PM
+        from .rails import NAMES
+        if not self._pm_slots:
+            return []
+        if pm_inst is None:
+            pm_inst = self._pm_inst(seq, s_ok)
+        rows = []
+        for ln in self.links.values():
+            m = ln.model
+            slots = self._pm_slots.get(m) or []
+            if not slots or m not in pm_inst:
+                continue
+            inst = pm_inst.get(m) or {}
             wv = {ch: w for (mm, ch), w in waves.items() if mm == m}
             nm = NAMES.get(m, [])
             for r, sl in zip(PM.measure(slots, wv, inst), slots):
@@ -341,12 +383,8 @@ class Capture:
             return rows
 
         def fmt(r):
-            v = r["示波器值"] if r["示波器值"] is not None else r["PC 計算"]
-            if v is None:
-                return "—"
-            if r["單位"] == "s":
-                return f"{v * 1e6:.3g} µs" if abs(v) < 1e-3 else f"{v * 1e3:.4g} ms"
-            return f"{v:.4g} {r['單位']}"
+            from . import figs as FG
+            return FG.pm_text(r["示波器值"] if r["示波器值"] is not None else r["PC 計算"], r["單位"])
         tm = [f"{r['訊號']} {'Rise' if r['參數'] == 'RISE' else 'Δt'} {fmt(r)}" for r in rows if r["參數"] != "MEAN"]
         if tm:
             self.log(f"第 {seq} 次 P 量測：" + "、".join(tm))
@@ -882,6 +920,7 @@ class Capture:
         if self._arb_on():
             self._arb_prepare(seq)                                 # 先下電（要的話），再 arm
         self._apply_trig(ms)
+        self._pm_show()
         prog("arming")
         a_s = arm_single(ss, self.stop_evt)                        # 輔先 arm
         a_m = arm_single(ms, self.stop_evt)                        # 主再 arm
@@ -927,6 +966,8 @@ class Capture:
         os.makedirs(folder, exist_ok=True)
         pre = f"{seq:04d}_"
         files, waves, raws, pngs, idn = [], {}, {}, {}, {}
+        # 12-05 使用者：「抓波形是以上 P 都要顯示一起抓」→ 先讀 Pn（等示波器把這筆的量測算完），再截實圖，畫面上就有這次的 P 值
+        pm_inst = self._pm_inst(seq, s_ok)
         for role, ln in (("輔", ss), ("主", ms)):
             m = ln.model
             pngs[m] = ln.call(lambda d: d.screen_png())
@@ -973,9 +1014,19 @@ class Capture:
         # ---- 報告圖（12-02 使用者：「波形和實圖要放進 HTML，且 ARB CASE 也要有單一張波形」）
         from . import figs as FG
         from .report import _uniq_join
+        # ---- 12-05 示波器 P 量測（CH1–CH11 Mean、CH9／CH10 Rise、Δ Time VIN → VBUS）：示波器值 ＋ PC 計算 → CSV，並標在波形圖上
+        pm_rows = []
+        try:
+            pm_rows = self._pm_read(seq, t_trig, folder, pre, waves, s_ok, pm_inst)
+            if pm_rows:
+                files.append(os.path.join(folder, f"{pre}P量測.csv"))
+        except Disconnected:
+            raise
+        except Exception as e:  # noqa: BLE001
+            self.log(f"⚠ 第 {seq} 次 P 量測失敗：{type(e).__name__}: {e}")
         try:
             FG.wave_png(waves, c["chans"], c.get("units") or {}, ss.model, ms.model, os.path.join(folder, f"{pre}波形.png"),
-                        title=f"#{seq}　{t_trig:%H:%M:%S}　{c.get('trig_text', '')}")
+                        title=f"#{seq}　{t_trig:%H:%M:%S}　{c.get('trig_text', '')}", pm=self._pm_labels(pm_rows))
             files.append(os.path.join(folder, f"{pre}波形.png"))
         except Exception as e:  # noqa: BLE001
             self.log(f"⚠ 第 {seq} 次波形圖失敗：{type(e).__name__}: {e}")
@@ -1002,16 +1053,6 @@ class Capture:
                 files.append(os.path.join(folder, f"{pre}ARB波形.png"))
             except Exception as e:  # noqa: BLE001
                 self.log(f"⚠ 第 {seq} 次 ARB 波形圖失敗：{type(e).__name__}: {e}")
-        # ---- 12-05 示波器 P 量測（CH1–CH11 Mean、CH9／CH10 Rise、Δ Time VIN → VBUS）
-        pm_rows = []
-        try:
-            pm_rows = self._pm_read(seq, t_trig, folder, pre, waves, s_ok)
-            if pm_rows:
-                files.append(os.path.join(folder, f"{pre}P量測.csv"))
-        except Disconnected:
-            raise
-        except Exception as e:  # noqa: BLE001
-            self.log(f"⚠ 第 {seq} 次 P 量測失敗：{type(e).__name__}: {e}")
         # ---- 上／下電方向（決定要不要自動認碟）＋ 各 rail Rise／Fall／Δt 整理表（12-02 簡化：不再存 P 量測、時序圖、突波雜訊、規格判比）
         sq_rows = []
         try:

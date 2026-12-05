@@ -57,9 +57,18 @@ def arb_png(cfg, path, title=""):
     return path
 
 
-def wave_png(waves, chans, units, slave, master, path, title=""):
+def pm_text(v, unit):
+    if v is None:
+        return "—"
+    if unit == "s":
+        return f"{v * 1e6:.3g} µs" if abs(v) < 1e-3 else f"{v * 1e3:.4g} ms"
+    return f"{v:.4g} {unit}"
+
+
+def wave_png(waves, chans, units, slave, master, path, title="", pm=None):
     """兩台各通道波形：一通道一列（輔在上、主在下），共用時間軸（ms，觸發 = 0）
-    waves {(model, ch): (t, y)}；chans {model: [(ch, name)]}；units {model: {ch: "A"}}"""
+    waves {(model, ch): (t, y)}；chans {model: [(ch, name)]}；units {model: {ch: "A"}}
+    pm {(model, ch): [「P1 Mean 0.84 V」…]}（12-05「抓波形時以上 P 都要顯示一起抓」→ 標在該通道右上）"""
     rows = [(m, ch, nm) for m in (slave, master) for ch, nm in chans.get(m, []) if (m, ch) in waves]
     if not rows:
         return None
@@ -74,6 +83,10 @@ def wave_png(waves, chans, units, slave, master, path, title=""):
         role = "輔" if m == slave else "主"
         ax.text(0.003, 0.82, f"{role} {m} C{ch} {nm} ({u})", transform=ax.transAxes, fontsize=7, va="top",
                 bbox={"facecolor": "#FFFFFF", "alpha": 0.8, "edgecolor": "none", "pad": 1})
+        txt = "　".join((pm or {}).get((m, ch)) or [])
+        if txt:
+            ax.text(0.997, 0.82, txt, transform=ax.transAxes, fontsize=7, va="top", ha="right", color="#0B5394",
+                    bbox={"facecolor": "#FFFFFF", "alpha": 0.85, "edgecolor": "#9EC5E8", "pad": 1.5})
         ax.grid(alpha=0.25)
         ax.tick_params(labelsize=6)
         if i == 0 or m != rows[i - 1][0]:

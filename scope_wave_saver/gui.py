@@ -2279,9 +2279,18 @@ class WaveSaverUI(tk.Tk):
             r = BN.set_names(dev.w, dev.q, self.snap["names"].get(m, []), mode="name", log=None)
             return True, f"{len(r['set'])} CH"
 
+        def pmeas():
+            # 12-05 使用者：「實圖波形要開 P 一起抓」→ 一連上就把固定 P 開在兩台（8208HD Mean CH1–CH8；
+            # 6104B Mean CH9–CH11、Rise VIN／VBUS、Δt VIN→VBUS）＋統計，📷 存上下實圖、實機畫面、擷取的實圖都有量測列
+            from . import pmeas as PM
+            slots = PM.parse(PM.fixed_rows(m), m, NCH.get(m, 8))
+            bad = PM.setup(dev.w, None if dev.sim else dev.q, slots, PM.inst_max(m), log=None)
+            return not bad, "；".join(bad[:3]) or "、".join(s_["label"].split(" ", 1)[1] for s_ in slots)
+
         step("對時（中控電腦時間）", clock)
         step("主 / 輔觸發同步", sync)
         step("bus name", names)
+        step("P 量測（實圖一起顯示）", pmeas)
         cfg = self.last_trig.get(m)
         if cfg is not None:
             step("套用上次的觸發", lambda: (True, "；".join(ST.write_trigger(dev.w, dev.q, cfg["role"], cfg["trig"], cfg["timebase"]))

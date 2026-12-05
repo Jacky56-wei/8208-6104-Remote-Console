@@ -81,6 +81,17 @@ class CaptureWritesTest(unittest.TestCase):
         j = json.load(open(os.path.join(cap.run_dir, info[0], "0001_info.json"), encoding="utf-8"))
         self.assertEqual(len(j["pmeas"]), 14)
         self.assertTrue(any("P 量測：" in x for x in logs))
+        # 12-05「抓波形是以上 P 都要顯示一起抓」：每次 arm 前補 ShowMeasure；波形圖標上 P 值
+        for m, ss in sent.items():
+            i_show = max(i for i, x in enumerate(ss) if "ShowMeasure = True" in x)
+            i_arm = max(i for i, x in enumerate(ss) if x.upper().startswith(("TRIG_MODE SINGLE", "TRMD SINGLE")))
+            self.assertLess(i_show, i_arm, m)
+        lab = Capture._pm_labels(j["pmeas"])
+        self.assertEqual(len(lab[("8208HD", 1)]), 1)
+        self.assertTrue(lab[("8208HD", 1)][0].startswith("P1 Mean "))
+        self.assertEqual([x.split()[1] for x in lab[("6104B", 1)]], ["Mean", "Rise", "Δt→VBUS"])
+        self.assertEqual([x.split()[1] for x in lab[("6104B", 2)]], ["Mean", "Rise"])
+        self.assertTrue(os.path.getsize(os.path.join(cap.run_dir, info[0], "0001_波形.png")) > 1000)
 
 
 if __name__ == "__main__":
