@@ -379,6 +379,20 @@ class SimpleGuiTest(unittest.TestCase):
         self.assertIsNone(a._wu_win)
         a.pclink = None
 
+    def test_pmeas_on_connect(self):
+        """12-05「實圖波形要開 P 一起抓」：一連上兩台就開固定 P（實圖有量測列），背景設定步驟顯示 OK"""
+        import time
+        a = self.app
+        t = time.time()
+        while time.time() - t < 10:
+            self._spin(0.3)
+            sent = {m: list(getattr(a.links[m].dev, "sent", []) or []) for m in a.links}
+            if all(any("Measure.P1.ParamEngine" in x for x in v) for v in sent.values()):
+                break
+        self.assertIn('VBS \'app.Measure.P8.Source1 = "C8"\'', sent["8208HD"])
+        self.assertIn('VBS \'app.Measure.P6.ParamEngine = "DeltaTimeAtLevel"\'', sent["6104B"])
+        self.assertIn("VBS 'app.Measure.ShowMeasure = True'", sent["6104B"])
+
 
 if __name__ == "__main__":
     unittest.main()

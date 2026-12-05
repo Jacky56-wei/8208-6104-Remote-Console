@@ -9,6 +9,14 @@
 
 ## 更新紀錄
 
+## 0.042 實圖要開 P 一起抓（2026-12-05 使用者：「抓波形是以上 P 都要顯示一起抓」「我是說實圖波形要開 P 一起抓」）
+
+- **一連上（含重連）就把固定 P 開在兩台**（連線後背景設定新增一步「P 量測（實圖一起顯示）」）：不用等按 ▶／⚡，📷 存上下實圖、實機畫面、擷取存的實圖，示波器畫面下面都有 P 量測列（含統計）。
+- 每次 arm 前兩台補送 `app.Measure.ShowMeasure = True`（重連或有人按掉量測列也會補回來）。
+- 觸發、等擷取完成後**先讀兩台 Pn 值、再截實圖**：示波器把這一筆的量測算完才截圖，`主／輔_實圖.png`、`畫面_上下.png` 上就有這次的 P1–P8（8208HD Mean CH1–CH8）與 P1–P6（6104B Mean CH9–CH11、Rise VIN／VBUS、Δt VIN→VBUS）。
+- `波形.png`（每通道一列）在各通道右上標出這次的 P 值（示波器值優先、讀不到用 PC 計算），例：VIN「P1 Mean 12 V　P4 Rise 4.65 µs　P6 Δt→VBUS 7.57 µs」。CSV（`P量測.csv`／`P量測整理.csv`）照舊。HTML 報告版面不動。
+- 測試：`tests/test_pmeas_fixed.py` 加檢查：ShowMeasure 在每次 TRIG_MODE SINGLE 之前、波形圖各通道的 P 標籤（VIN = Mean／Rise／Δt→VBUS、VBUS = Mean／Rise）。**未實機**（實圖上的量測列要上實機看）。
+
 ## 0.041 測試主機 Linux／Win11 切換＋Windows 更新（2026-12-05 使用者：「Scope PS 這個 UI 把雙 OS 設定加進去」「我說的是 Linux Windows 切換設定」「然後把 Windows 更新也加入」）
 
 - ④ 卡改名「測試主機：Linux／Win11 切換＋自動認碟」，最上面加「測試主機 OS」一列（不管有沒有啟用自動認碟都顯示）：目前 OS（u2agent／w2agent 版本）、下次開機 Linux／Win11、設為預設 OS、**切換並重開**、重新讀取、Win11 狀態…。直接用 All in Test 的 `u2core.osswitch.row`（同一份元件、同一條 pclink；Token 依 OS 自動換）。
